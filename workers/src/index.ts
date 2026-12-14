@@ -8,6 +8,9 @@ interface CloudflareWorkerEnv {
     get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null>;
     delete(key: string): Promise<void>;
   };
+  ASSETS?: {
+    fetch(request: Request): Promise<Response>;
+  };
   SESSION_SECRET?: string;
   APP_URL?: string;
   WHATSAPP_API_URL?: string;
@@ -18,6 +21,11 @@ const api = createApiApp();
 
 export default {
   async fetch(request: Request, env: CloudflareWorkerEnv): Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/') && env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
     const bucketAdapter: StorageLikeBucket = {
       async put(key, data, contentType) {
         await env.BUCKET.put(key, data, { httpMetadata: { contentType } });

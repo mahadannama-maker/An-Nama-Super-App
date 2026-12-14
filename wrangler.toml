@@ -1,8 +1,14 @@
 # Cloudflare Wrangler Configuration — AN-NAMA' SUPER APP
-name = "annama-super-app-api"
+name = "an-nama-super-app"
 main = "workers/src/index.ts"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
 
 [vars]
 APP_NAME = "AN-NAMA' SUPER APP"
