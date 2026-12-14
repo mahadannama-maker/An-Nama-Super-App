@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { StudentSwitcher } from '../components/StudentSwitcher.tsx';
+import { PWAInstallButton } from '../components/PWAInstallPrompt.tsx';
 import { apiFetch } from '../services/api.ts';
 
 interface NavItem {
@@ -315,6 +316,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <PWAInstallButton variant="header" />
               <StudentSwitcher />
 
               <div className="relative">

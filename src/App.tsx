@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { ToastProvider } from './components/ui/ToastProvider.tsx';
 import { AppLayout } from './layouts/AppLayout.tsx';
+import { OfflineIndicator, PWAFirstVisitPrompt } from './components/PWAInstallPrompt.tsx';
 import { SetupPage } from './pages/SetupPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -155,6 +156,8 @@ export default function App() {
         <AuthProvider>
           <BrowserRouter>
             <AppShell />
+            <PWAFirstVisitPrompt />
+            <OfflineIndicator />
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

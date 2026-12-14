@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../services/api.ts';
 import { useToast } from '../components/ui/ToastProvider.tsx';
 import { Modal } from '../components/ui/Modal.tsx';
+import { PWAInstallButton } from '../components/PWAInstallPrompt.tsx';
 
 export function LoginPage() {
   const { identity, refreshAuth } = useAuth();
@@ -186,6 +187,10 @@ export function LoginPage() {
               {loading ? 'Memverifikasi...' : 'Masuk'}
             </button>
           </form>
+
+          <div className="mt-5">
+            <PWAInstallButton variant="card" />
+          </div>
         </div>
       </div>
 
