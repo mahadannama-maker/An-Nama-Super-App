@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from '../middleware/auth.ts';
 import { ensureSystemDefaults, seedSampleInstitutionData } from '../db/bootstrap.ts';
+import { importLegacyMahadHistory } from '../services/legacy-import.ts';
 import { generateId, generateRandomToken, hashPassword, sha256Hex, verifyPassword } from '../utils/crypto.ts';
 import { writeAuditLog } from '../utils/audit.ts';
 
@@ -58,6 +59,7 @@ const setupSchema = z.object({
   email: z.string().email().optional().or(z.literal('')),
   password: z.string().min(8).max(128),
   includeSampleData: z.boolean().optional(),
+  includeLegacyHistory: z.boolean().optional(),
 });
 
 authRoutes.post('/setup', async (c) => {
@@ -82,7 +84,7 @@ authRoutes.post('/setup', async (c) => {
     return c.json({ error: 'Data setup tidak valid', details: parsed.error.flatten() }, 400);
   }
 
-  const { institutionName, appName, fullName, username, email, password, includeSampleData } = parsed.data;
+  const { institutionName, appName, fullName, username, email, password, includeSampleData, includeLegacyHistory } = parsed.data;
   const now = new Date().toISOString();
 
   const superRole = await db
@@ -129,6 +131,11 @@ authRoutes.post('/setup', async (c) => {
     sampleSummary = await seedSampleInstitutionData(db, adminId);
   }
 
+  let legacySummary = null;
+  if (includeLegacyHistory) {
+    legacySummary = await importLegacyMahadHistory(db, adminId);
+  }
+
   await writeAuditLog(db, {
     userId: adminId,
     username: username.trim(),
@@ -136,7 +143,7 @@ authRoutes.post('/setup', async (c) => {
     module: 'system',
     entityType: 'user',
     entityId: adminId,
-    details: { includeSampleData: Boolean(includeSampleData) },
+    details: { includeSampleData: Boolean(includeSampleData), includeLegacyHistory: Boolean(includeLegacyHistory) },
     ipAddress: getClientIp(c),
   });
 
@@ -144,6 +151,7 @@ authRoutes.post('/setup', async (c) => {
     ok: true,
     message: 'Super Admin pertama berhasil dibuat.',
     sampleSummary,
+    legacySummary,
   });
 });
 

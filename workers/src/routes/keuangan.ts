@@ -8,6 +8,7 @@ import {
 } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
 import { writeAuditLog } from '../utils/audit.ts';
+import { importSavingsRowsFromUpload } from '../services/legacy-import.ts';
 
 export const keuanganRoutes = new Hono<AppEnv>();
 
@@ -75,7 +76,7 @@ keuanganRoutes.get('/savings/transactions', async (c) => {
          JOIN students s ON s.student_id = st.student_id
          LEFT JOIN users u ON u.id = st.officer_user_id
          WHERE ${conds.join(' AND ')}
-         ORDER BY st.created_at DESC LIMIT 200`
+         ORDER BY st.created_at DESC LIMIT 1000`
       )
       .bind(...params)
       .all()
@@ -177,6 +178,31 @@ keuanganRoutes.post('/savings/transactions', requirePermission('keuangan', 'crea
     }
     throw err;
   }
+});
+
+keuanganRoutes.post('/savings/import', requirePermission('keuangan', 'create'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const body = await c.req.json<Record<string, any>>();
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (rows.length === 0) {
+    return c.json({ error: 'Tidak ada baris transaksi untuk diimpor.' }, 400);
+  }
+  if (rows.length > 3000) {
+    return c.json({ error: 'Maksimal 3.000 baris per unggahan.' }, 400);
+  }
+
+  const summary = await importSavingsRowsFromUpload(db, user.id, rows);
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'IMPORT_SAVINGS_CSV',
+    module: 'keuangan',
+    details: summary,
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true, ...summary });
 });
 
 // Reversal (audit-safe cancellation of a savings transaction, never raw DELETE)

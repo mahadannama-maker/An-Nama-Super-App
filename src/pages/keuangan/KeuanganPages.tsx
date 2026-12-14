@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowUpRight, FileSpreadsheet, Plus, RotateCcw } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, FileSpreadsheet, Plus, RotateCcw, Upload } from 'lucide-react';
 import { apiFetch } from '../../services/api.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
@@ -9,7 +9,7 @@ import { Modal } from '../../components/ui/Modal.tsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.tsx';
 import { StudentAutocomplete } from '../../components/ui/StudentAutocomplete.tsx';
 import { formatDateId, formatRupiah } from '../../utils/format.ts';
-import { exportToExcel } from '../../utils/excel.ts';
+import { exportToExcel, parseExcelFile } from '../../utils/excel.ts';
 
 interface SavingsTxRow {
   id: string;
@@ -85,8 +85,35 @@ export function TabunganPage() {
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal reversal', 'error'),
   });
 
+  const [importing, setImporting] = useState(false);
   const canCreate = hasPermission('keuangan', 'create');
   const canApprove = hasPermission('keuangan', 'approve');
+
+  const handleImportSavings = async (file: File) => {
+    setImporting(true);
+    try {
+      const rows = await parseExcelFile(file);
+      if (rows.length === 0) {
+        toast('File kosong atau format tidak terbaca.', 'error');
+        return;
+      }
+      const res = await apiFetch<{ inserted: number; skipped: number; studentsCreated: number }>('/keuangan/savings/import', {
+        method: 'POST',
+        body: JSON.stringify({ rows }),
+      });
+      toast(
+        `Impor uang saku selesai: ${res.inserted} transaksi masuk, ${res.skipped} dilewati${res.studentsCreated ? `, ${res.studentsCreated} santri baru` : ''}.`,
+        'success'
+      );
+      queryClient.invalidateQueries({ queryKey: ['savings-accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['savings-tx'] });
+      queryClient.invalidateQueries({ queryKey: ['students-list'] });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Gagal mengimpor file transaksi', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
   const accounts = accountsData?.accounts ?? [];
   const txs = txData?.transactions ?? [];
 
@@ -157,6 +184,21 @@ export function TabunganPage() {
           </button>
           {canCreate && (
             <>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{importing ? 'Mengimpor...' : 'Import CSV / Excel'}</span>
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  disabled={importing}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) handleImportSavings(f);
+                  }}
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => setTxModal('SETOR')}

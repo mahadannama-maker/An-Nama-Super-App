@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Database, Download, KeyRound, Save, Sparkles, Trash2 } from 'lucide-react';
+import { Database, Download, KeyRound, Save, Sparkles, Trash2, Upload } from 'lucide-react';
 import { apiFetch } from '../../services/api.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
@@ -256,6 +256,30 @@ export function DatabasePage() {
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memuat data contoh', 'error'),
   });
 
+  const importLegacyMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        ok: boolean;
+        summary: {
+          studentsCreated: number;
+          studentsMatched: number;
+          setoranInserted: number;
+          setoranSkipped: number;
+          savingsInserted: number;
+          savingsSkipped: number;
+        };
+      }>('/system/database/import-legacy-csv', { method: 'POST' }),
+    onSuccess: (res) => {
+      const s = res.summary;
+      toast(
+        `Impor CSV selesai: ${s.studentsCreated} santri baru, ${s.setoranInserted} setoran & ${s.savingsInserted} transaksi uang saku masuk (${s.setoranSkipped + s.savingsSkipped} dilewati).`,
+        'success'
+      );
+      queryClient.invalidateQueries();
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal mengimpor riwayat CSV', 'error'),
+  });
+
   const downloadBackup = async () => {
     try {
       const dump = await apiFetch('/system/database/backup');
@@ -282,6 +306,15 @@ export function DatabasePage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => importLegacyMut.mutate()}
+            disabled={importLegacyMut.isPending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{importLegacyMut.isPending ? 'Mengimpor Riwayat...' : 'Impor Riwayat CSV Tahfizh & Uang Saku'}</span>
+          </button>
           <button
             type="button"
             onClick={() => seedMut.mutate()}

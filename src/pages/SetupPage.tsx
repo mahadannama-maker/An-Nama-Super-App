@@ -21,6 +21,7 @@ export function SetupPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [includeSampleData, setIncludeSampleData] = useState(true);
+  const [includeLegacyHistory, setIncludeLegacyHistory] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [completedSummary, setCompletedSummary] = useState<SampleSummary | null>(null);
 
@@ -46,6 +47,7 @@ export function SetupPage() {
           email,
           password,
           includeSampleData,
+          includeLegacyHistory,
         }),
       });
       toast('Inisialisasi sistem berhasil diselesaikan.', 'success');
@@ -255,6 +257,18 @@ export function SetupPage() {
               />
               <span>
                 <strong>Sertakan Data Contoh Awal</strong> — Membuat kelas VII–X, 4 halaqah, guru, 4 santri, serta akun orang tua dengan 2 anak terhubung untuk pengujian. (Kosongkan untuk database produksi bersih.)
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeLegacyHistory}
+                onChange={(e) => setIncludeLegacyHistory(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0D47A1]"
+              />
+              <span>
+                <strong>Impor Riwayat CSV Ma&apos;had</strong> — Memasukkan 30 santri (SNT-001 s/d SNT-034), 1.132 riwayat setoran tahfizh, dan 160 transaksi uang saku.
               </span>
             </label>
 

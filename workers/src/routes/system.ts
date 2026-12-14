@@ -3,6 +3,7 @@ import { type AppEnv, requireAuth, requirePermission } from '../middleware/auth.
 import { generateId } from '../utils/crypto.ts';
 import { writeAuditLog } from '../utils/audit.ts';
 import { seedSampleInstitutionData } from '../db/bootstrap.ts';
+import { importLegacyMahadHistory } from '../services/legacy-import.ts';
 
 export const systemRoutes = new Hono<AppEnv>();
 
@@ -166,6 +167,23 @@ systemRoutes.post('/database/seed-sample', requirePermission('database', 'manage
     return c.json({ error: 'Database sudah berisi data santri. Reset/kosongkan terlebih dahulu jika ingin mengisi ulang data contoh.' }, 400);
   }
   const summary = await seedSampleInstitutionData(db, user.id);
+  return c.json({ ok: true, summary });
+});
+
+systemRoutes.post('/database/import-legacy-csv', requirePermission('database', 'manage_config'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const summary = await importLegacyMahadHistory(db, user.id);
+
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'IMPORT_LEGACY_CSV_HISTORY',
+    module: 'database',
+    details: summary,
+    ipAddress: c.get('ipAddress'),
+  });
+
   return c.json({ ok: true, summary });
 });
 

@@ -13,6 +13,7 @@ import {
   getTahfizhScoringConfig,
   recalculateStudentLeaderboard,
 } from '../services/tahfizh.ts';
+import { importSetoranRowsFromUpload } from '../services/legacy-import.ts';
 
 export const tahfizhRoutes = new Hono<AppEnv>();
 
@@ -204,6 +205,31 @@ tahfizhRoutes.post('/setoran', requirePermission('tahfizh', 'create'), async (c)
   });
 
   return c.json({ ok: true, id, points_earned: points });
+});
+
+tahfizhRoutes.post('/setoran/import', requirePermission('tahfizh', 'create'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const body = await c.req.json<Record<string, any>>();
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (rows.length === 0) {
+    return c.json({ error: 'Tidak ada baris data setoran untuk diimpor.' }, 400);
+  }
+  if (rows.length > 3000) {
+    return c.json({ error: 'Maksimal 3.000 baris per unggahan.' }, 400);
+  }
+
+  const summary = await importSetoranRowsFromUpload(db, user.id, rows);
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'IMPORT_SETORAN_CSV',
+    module: 'tahfizh',
+    details: summary,
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true, ...summary });
 });
 
 tahfizhRoutes.put('/setoran/:id', requirePermission('tahfizh', 'edit'), async (c) => {
