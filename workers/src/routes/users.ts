@@ -158,6 +158,60 @@ userRoutes.put('/:id', requirePermission('users', 'edit'), async (c) => {
   return c.json({ ok: true });
 });
 
+userRoutes.delete('/:id', requirePermission('users', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const targetId = c.req.param('id');
+
+  if (targetId === actor.id) {
+    return c.json({ error: 'Anda tidak dapat menghapus akun yang sedang digunakan.' }, 400);
+  }
+
+  const target = await db
+    .prepare(
+      `SELECT u.id, u.username, r.code as role_code
+       FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE u.id = ? AND u.deleted_at IS NULL`
+    )
+    .bind(targetId)
+    .first<{ id: string; username: string; role_code: string }>();
+  if (!target) return c.json({ error: 'Akun pengguna tidak ditemukan.' }, 404);
+
+  if (target.role_code === 'super_admin') {
+    const cnt = await db
+      .prepare(
+        `SELECT COUNT(*) as c FROM users u JOIN roles r ON r.id = u.role_id
+         WHERE r.code = 'super_admin' AND u.deleted_at IS NULL AND u.is_active = 1`
+      )
+      .first<{ c: number }>();
+    if ((cnt?.c ?? 0) <= 1) {
+      return c.json({ error: 'Minimal harus ada 1 akun Super Admin aktif di sistem.' }, 400);
+    }
+  }
+
+  const now = new Date().toISOString();
+  await db.prepare('UPDATE students SET user_id = NULL, updated_at = ? WHERE user_id = ?').bind(now, targetId).run();
+  await db.prepare('UPDATE teachers SET user_id = NULL, updated_at = ? WHERE user_id = ?').bind(now, targetId).run();
+  await db.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, targetId).run();
+  await db
+    .prepare('UPDATE users SET deleted_at = ?, is_active = 0, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(now, now, actor.id, targetId)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_USER',
+    module: 'users',
+    entityType: 'user',
+    entityId: targetId,
+    details: { username: target.username },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
 userRoutes.post('/:id/reset-password', requirePermission('users', 'edit'), async (c) => {
   const actor = c.get('user');
   const db = c.env.DB;
@@ -310,10 +364,109 @@ userRoutes.post('/parents/link', requirePermission('orang_tua', 'edit'), async (
   return c.json({ ok: true, id: linkId });
 });
 
+userRoutes.put('/parents/:userId', requirePermission('orang_tua', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const userId = c.req.param('userId');
+  const body = await c.req.json<Record<string, any>>();
+  const fullName = String(body.full_name || '').trim();
+  if (!fullName) return c.json({ error: 'Nama orang tua wajib diisi.' }, 400);
+
+  const existing = await db
+    .prepare(
+      `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE u.id = ? AND r.code = 'orang_tua' AND u.deleted_at IS NULL`
+    )
+    .bind(userId)
+    .first();
+  if (!existing) return c.json({ error: 'Akun orang tua tidak ditemukan.' }, 404);
+
+  const now = new Date().toISOString();
+  await db
+    .prepare('UPDATE users SET full_name = ?, phone = ?, email = ?, is_active = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .bind(
+      fullName,
+      body.phone || null,
+      body.email || null,
+      body.is_active === false || body.is_active === 0 ? 0 : 1,
+      now,
+      actor.id,
+      userId
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO parents (id, user_id, full_name, phone, address, occupation, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         full_name = excluded.full_name,
+         phone = excluded.phone,
+         address = excluded.address,
+         occupation = excluded.occupation,
+         updated_at = excluded.updated_at`
+    )
+    .bind(generateId(), userId, fullName, body.phone || null, body.address || null, body.occupation || null, now, now)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_PARENT',
+    module: 'orang_tua',
+    entityType: 'parent',
+    entityId: userId,
+    details: { fullName },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
+userRoutes.put('/parents/link/:linkId', requirePermission('orang_tua', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const linkId = c.req.param('linkId');
+  const body = await c.req.json<Record<string, any>>();
+  const relationship = String(body.relationship || 'Wali').trim();
+  const isPrimary = body.is_primary ? 1 : 0;
+
+  const existing = await db.prepare('SELECT id FROM parent_students WHERE id = ?').bind(linkId).first();
+  if (!existing) return c.json({ error: 'Relasi tidak ditemukan.' }, 404);
+
+  await db
+    .prepare('UPDATE parent_students SET relationship = ?, is_primary = ? WHERE id = ?')
+    .bind(relationship, isPrimary, linkId)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_PARENT_LINK',
+    module: 'orang_tua',
+    entityType: 'parent_students',
+    entityId: linkId,
+    details: { relationship, isPrimary },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
 userRoutes.delete('/parents/link/:linkId', requirePermission('orang_tua', 'edit'), async (c) => {
+  const actor = c.get('user');
   const db = c.env.DB;
   const linkId = c.req.param('linkId');
   await db.prepare('DELETE FROM parent_students WHERE id = ?').bind(linkId).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UNLINK_PARENT_STUDENT',
+    module: 'orang_tua',
+    entityType: 'parent_students',
+    entityId: linkId,
+    ipAddress: c.get('ipAddress'),
+  });
   return c.json({ ok: true });
 });
 

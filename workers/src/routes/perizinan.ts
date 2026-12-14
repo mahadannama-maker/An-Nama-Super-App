@@ -193,6 +193,110 @@ perizinanRoutes.post('/', requirePermission('perizinan', 'create'), async (c) =>
   return c.json({ ok: true, id });
 });
 
+const updatePermSchema = z.object({
+  permission_type: z.string().min(2).max(60),
+  start_date: z.string().min(8),
+  end_date: z.string().min(8),
+  reason: z.string().min(4).max(500),
+  attachment_file_id: z.string().optional().nullable(),
+});
+
+perizinanRoutes.put('/:id', async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+
+  const existing = await db
+    .prepare('SELECT * FROM permission_requests WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; student_id: string; requested_by_user_id: string | null; status: string; attachment_file_id: string | null }>();
+  if (!existing) return c.json({ error: 'Pengajuan izin tidak ditemukan.' }, 404);
+
+  const canStaffEdit = user.roleCode === 'super_admin' || user.permissions.includes('perizinan:edit');
+  const scope = resolveStudentScope(user, existing.student_id);
+  const canOwnerEdit =
+    existing.status === 'Pending' &&
+    scope.ok &&
+    (user.permissions.includes('perizinan:create') || existing.requested_by_user_id === user.id);
+
+  if (!canStaffEdit && !canOwnerEdit) {
+    return c.json({ error: 'Anda tidak memiliki izin untuk mengedit pengajuan ini.' }, 403);
+  }
+
+  const body = await c.req.json<Record<string, any>>();
+  const parsed = updatePermSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Data pengajuan izin tidak valid', details: parsed.error.flatten() }, 400);
+  }
+  const d = parsed.data;
+  const now = new Date().toISOString();
+
+  await db
+    .prepare(
+      `UPDATE permission_requests SET permission_type = ?, start_date = ?, end_date = ?, reason = ?, attachment_file_id = ?, updated_at = ?
+       WHERE id = ?`
+    )
+    .bind(
+      d.permission_type,
+      d.start_date,
+      d.end_date,
+      d.reason.trim(),
+      d.attachment_file_id !== undefined ? d.attachment_file_id || null : existing.attachment_file_id,
+      now,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'UPDATE_PERMISSION_REQUEST',
+    module: 'perizinan',
+    entityType: 'permission_request',
+    entityId: id,
+    details: { type: d.permission_type, start_date: d.start_date, end_date: d.end_date },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
+perizinanRoutes.delete('/:id', async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+
+  const existing = await db
+    .prepare('SELECT id, student_id, requested_by_user_id, status FROM permission_requests WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; student_id: string; requested_by_user_id: string | null; status: string }>();
+  if (!existing) return c.json({ error: 'Pengajuan izin tidak ditemukan.' }, 404);
+
+  const canStaffDelete = user.roleCode === 'super_admin' || user.permissions.includes('perizinan:delete');
+  const scope = resolveStudentScope(user, existing.student_id);
+  const canOwnerDelete =
+    existing.status === 'Pending' &&
+    scope.ok &&
+    (user.permissions.includes('perizinan:create') || existing.requested_by_user_id === user.id);
+
+  if (!canStaffDelete && !canOwnerDelete) {
+    return c.json({ error: 'Anda tidak memiliki izin untuk menghapus pengajuan ini.' }, 403);
+  }
+
+  await db.prepare('DELETE FROM permission_requests WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'DELETE_PERMISSION_REQUEST',
+    module: 'perizinan',
+    entityType: 'permission_request',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
 perizinanRoutes.post('/:id/decide', requirePermission('perizinan', 'approve'), async (c) => {
   const user = c.get('user');
   const db = c.env.DB;

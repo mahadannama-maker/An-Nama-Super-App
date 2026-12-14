@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Eye, FileSpreadsheet, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowRightLeft, FileSpreadsheet, Plus, Upload } from 'lucide-react';
 import { apiFetch } from '../../services/api.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
@@ -8,6 +8,7 @@ import { DataTable, type ColumnDef } from '../../components/ui/DataTable.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
 import { Drawer } from '../../components/ui/Drawer.tsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.tsx';
+import { ActionButtons } from '../../components/ui/ActionButtons.tsx';
 import { exportToExcel, parseExcelFile } from '../../utils/excel.ts';
 import { formatDateId, formatRupiah } from '../../utils/format.ts';
 import type { StudentRecord } from '../../types/index.ts';
@@ -216,20 +217,14 @@ export function StudentsPage() {
       header: 'Aksi',
       align: 'right',
       render: (r) => (
-        <div className="inline-flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setDetailStudentId(r.student_id)}
-            title="Detail Santri"
-            className="rounded p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <Eye className="h-4 w-4" />
-          </button>
-          {canEdit && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
+        <ActionButtons
+          viewTitle="Lihat Detail Santri"
+          editTitle="Edit Data Santri"
+          deleteTitle="Nonaktifkan / Hapus Santri"
+          onView={() => setDetailStudentId(r.student_id)}
+          onEdit={
+            canEdit
+              ? () => {
                   setEditTarget(r);
                   setForm({
                     id_santri: r.id_santri,
@@ -251,11 +246,12 @@ export function StudentsPage() {
                     halaqah_id: r.halaqah_id || '',
                     target_juz: r.target_juz,
                   });
-                }}
-                className="rounded px-2 py-1 text-xs font-medium text-[#0D47A1] hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-slate-800"
-              >
-                Edit
-              </button>
+                }
+              : undefined
+          }
+          onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+          extra={
+            canEdit ? (
               <button
                 type="button"
                 onClick={() => {
@@ -264,23 +260,13 @@ export function StudentsPage() {
                   setMoveNotes('');
                 }}
                 title="Pindah Kelas Akademik"
-                className="rounded p-1.5 text-[#0D47A1] hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-slate-800"
+                className="inline-flex items-center justify-center rounded-md p-1.5 text-[#0D47A1] hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-slate-800 transition-colors"
               >
-                <ArrowRightLeft className="h-3.5 w-3.5" />
+                <ArrowRightLeft className="h-4 w-4" />
               </button>
-            </>
-          )}
-          {canDelete && (
-            <button
-              type="button"
-              onClick={() => setDeleteTarget(r)}
-              className="rounded p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-              title="Nonaktifkan / Hapus"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+            ) : null
+          }
+        />
       ),
     },
   ];

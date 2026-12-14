@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Link2, Plus, Shield, Trash2, Users } from 'lucide-react';
+import { KeyRound, Link2, Pencil, Plus, Shield, Trash2, Users } from 'lucide-react';
 import { apiFetch } from '../../services/api.ts';
+import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
 import { DataTable } from '../../components/ui/DataTable.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.tsx';
+import { ActionButtons } from '../../components/ui/ActionButtons.tsx';
 import { StudentAutocomplete } from '../../components/ui/StudentAutocomplete.tsx';
 
 interface UserRow {
@@ -19,7 +22,9 @@ interface UserRow {
   is_active: number;
   student_id: string | null;
   id_santri: string | null;
+  nama_santri?: string | null;
   last_login_at: string | null;
+  created_at?: string | null;
 }
 
 interface RoleRow {
@@ -31,10 +36,13 @@ interface RoleRow {
 }
 
 export function UsersPage() {
+  const { user: currentUser, hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
+  const [viewUser, setViewUser] = useState<UserRow | null>(null);
   const [editUser, setEditUser] = useState<UserRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -101,6 +109,17 @@ export function UsersPage() {
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memperbarui akun', 'error'),
   });
 
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/users/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Akun pengguna berhasil dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+      queryClient.invalidateQueries({ queryKey: ['students-list'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus akun', 'error'),
+  });
+
   const resetMut = useMutation({
     mutationFn: () =>
       apiFetch(`/users/${resetTarget!.id}/reset-password`, {
@@ -130,6 +149,10 @@ export function UsersPage() {
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal membuat akun massal', 'error'),
   });
 
+  const canCreate = hasPermission('users', 'create');
+  const canEdit = hasPermission('users', 'edit');
+  const canDelete = hasPermission('users', 'delete');
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -139,36 +162,38 @@ export function UsersPage() {
             Admin dapat mengubah username login kapan saja tanpa mengubah ID Santri permanen.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setBulkOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>Buat Akun Santri Massal</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setForm({
-                username: '',
-                password: '',
-                full_name: '',
-                email: '',
-                phone: '',
-                role_id: rolesData?.roles?.[0]?.id || '',
-                student_id: '',
-                is_active: true,
-              });
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Tambah Akun</span>
-          </button>
-        </div>
+        {canCreate && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Buat Akun Santri Massal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setForm({
+                  username: '',
+                  password: '',
+                  full_name: '',
+                  email: '',
+                  phone: '',
+                  role_id: rolesData?.roles?.[0]?.id || '',
+                  student_id: '',
+                  is_active: true,
+                });
+                setModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tambah Akun</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <DataTable
@@ -199,42 +224,69 @@ export function UsersPage() {
             header: 'Aksi',
             align: 'right',
             render: (r) => (
-              <div className="inline-flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditUser(r);
-                    setForm({
-                      username: r.username,
-                      password: '',
-                      full_name: r.full_name,
-                      email: r.email || '',
-                      phone: r.phone || '',
-                      role_id: r.role_id,
-                      student_id: r.student_id || '',
-                      is_active: Boolean(r.is_active),
-                    });
-                  }}
-                  className="text-xs font-medium text-[#0D47A1] hover:underline dark:text-blue-400"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetTarget(r);
-                    setResetPassword('');
-                  }}
-                  title="Reset Password"
-                  className="rounded p-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <ActionButtons
+                onView={() => setViewUser(r)}
+                onEdit={
+                  canEdit
+                    ? () => {
+                        setEditUser(r);
+                        setForm({
+                          username: r.username,
+                          password: '',
+                          full_name: r.full_name,
+                          email: r.email || '',
+                          phone: r.phone || '',
+                          role_id: r.role_id,
+                          student_id: r.student_id || '',
+                          is_active: Boolean(r.is_active),
+                        });
+                      }
+                    : undefined
+                }
+                onDelete={canDelete && r.id !== currentUser?.id ? () => setDeleteTarget(r) : undefined}
+                extra={
+                  canEdit ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetTarget(r);
+                        setResetPassword('');
+                      }}
+                      title="Reset Password"
+                      className="inline-flex items-center justify-center rounded-md p-1.5 text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                    </button>
+                  ) : null
+                }
+              />
             ),
           },
         ]}
       />
+
+      <Modal open={Boolean(viewUser)} onClose={() => setViewUser(null)} title="Detail Akun Pengguna" maxWidth="sm">
+        {viewUser && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+              <div><span className="text-slate-500 block">Username Login</span><strong className="font-mono-num">{viewUser.username}</strong></div>
+              <div><span className="text-slate-500 block">Role</span><strong>{viewUser.role_name}</strong></div>
+              <div className="col-span-2"><span className="text-slate-500 block">Nama Lengkap</span><strong className="text-sm">{viewUser.full_name}</strong></div>
+              <div><span className="text-slate-500 block">Email</span><strong>{viewUser.email || '-'}</strong></div>
+              <div><span className="text-slate-500 block">No. HP</span><strong className="font-mono-num">{viewUser.phone || '-'}</strong></div>
+              <div><span className="text-slate-500 block">ID Santri Terkait</span><strong className="font-mono-num">{viewUser.id_santri || '-'}</strong></div>
+              <div><span className="text-slate-500 block">Status Akun</span><strong>{viewUser.is_active ? 'Aktif' : 'Nonaktif'}</strong></div>
+              <div className="col-span-2">
+                <span className="text-slate-500 block">Login Terakhir</span>
+                <strong>{viewUser.last_login_at ? new Date(viewUser.last_login_at).toLocaleString('id-ID') : 'Belum pernah login'}</strong>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setViewUser(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={modalOpen || Boolean(editUser)}
@@ -272,6 +324,17 @@ export function UsersPage() {
             <input required value={form.full_name} onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
           </div>
 
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Email (Opsional)</label>
+              <input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">No. Telepon (Opsional)</label>
+              <input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+          </div>
+
           {!editUser && (
             <div>
               <label className="block text-xs font-medium mb-1">Password Awal (min. 8 karakter)</label>
@@ -293,7 +356,7 @@ export function UsersPage() {
 
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => { setModalOpen(false); setEditUser(null); }} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
-            <button type="submit" className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan</button>
+            <button type="submit" disabled={createMut.isPending || editMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan</button>
           </div>
         </form>
       </Modal>
@@ -338,12 +401,45 @@ export function UsersPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Akun Pengguna"
+        description={`Yakin ingin menghapus akun "${deleteTarget?.username}" (${deleteTarget?.full_name})? Sesi aktifnya akan dicabut dan tautan ke profil santri akan dilepas tanpa menghapus data santri.`}
+      />
     </div>
   );
 }
 
+interface ParentRow {
+  user_id: string;
+  username: string;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  is_active: number;
+  address: string | null;
+  occupation: string | null;
+}
+
+interface ParentLinkRow {
+  id: string;
+  parent_user_id: string;
+  student_id: string;
+  id_santri: string;
+  nama_santri: string;
+  kelas_nama: string | null;
+  halaqah_nama: string | null;
+  relationship: string;
+  is_primary: number;
+}
+
 // MANAJEMEN ORANG TUA MULTI-SANTRI
 export function ParentsPage() {
+  const { hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [linkOpen, setLinkOpen] = useState(false);
@@ -352,23 +448,18 @@ export function ParentsPage() {
   const [relationship, setRelationship] = useState('Ayah');
   const [isPrimary, setIsPrimary] = useState(true);
 
+  const [viewParent, setViewParent] = useState<ParentRow | null>(null);
+  const [editParent, setEditParent] = useState<ParentRow | null>(null);
+  const [parentForm, setParentForm] = useState({ full_name: '', phone: '', email: '', address: '', occupation: '', is_active: true });
+  const [deleteParent, setDeleteParent] = useState<ParentRow | null>(null);
+
+  const [editLink, setEditLink] = useState<ParentLinkRow | null>(null);
+  const [linkForm, setLinkForm] = useState({ relationship: 'Ayah', is_primary: true });
+  const [unlinkTarget, setUnlinkTarget] = useState<ParentLinkRow | null>(null);
+
   const { data, isLoading } = useQuery({
     queryKey: ['system-parents'],
-    queryFn: () =>
-      apiFetch<{
-        parents: { user_id: string; username: string; full_name: string; phone: string | null }[];
-        links: {
-          id: string;
-          parent_user_id: string;
-          student_id: string;
-          id_santri: string;
-          nama_santri: string;
-          kelas_nama: string | null;
-          halaqah_nama: string | null;
-          relationship: string;
-          is_primary: number;
-        }[];
-      }>('/users/parents'),
+    queryFn: () => apiFetch<{ parents: ParentRow[]; links: ParentLinkRow[] }>('/users/parents'),
   });
 
   const linkMut = useMutation({
@@ -390,16 +481,60 @@ export function ParentsPage() {
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghubungkan santri', 'error'),
   });
 
+  const editParentMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/users/parents/${editParent!.user_id}`, {
+        method: 'PUT',
+        body: JSON.stringify(parentForm),
+      }),
+    onSuccess: () => {
+      toast('Profil orang tua diperbarui.', 'success');
+      setEditParent(null);
+      queryClient.invalidateQueries({ queryKey: ['system-parents'] });
+      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memperbarui orang tua', 'error'),
+  });
+
+  const deleteParentMut = useMutation({
+    mutationFn: (userId: string) => apiFetch(`/users/${userId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Akun orang tua dihapus.', 'success');
+      setDeleteParent(null);
+      queryClient.invalidateQueries({ queryKey: ['system-parents'] });
+      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus akun orang tua', 'error'),
+  });
+
+  const editLinkMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/users/parents/link/${editLink!.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(linkForm),
+      }),
+    onSuccess: () => {
+      toast('Relasi orang tua & santri diperbarui.', 'success');
+      setEditLink(null);
+      queryClient.invalidateQueries({ queryKey: ['system-parents'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memperbarui relasi', 'error'),
+  });
+
   const unlinkMut = useMutation({
     mutationFn: (linkId: string) => apiFetch(`/users/parents/link/${linkId}`, { method: 'DELETE' }),
     onSuccess: () => {
       toast('Relasi orang tua & santri dihapus.', 'success');
+      setUnlinkTarget(null);
       queryClient.invalidateQueries({ queryKey: ['system-parents'] });
     },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memutus relasi', 'error'),
   });
 
   const parents = data?.parents ?? [];
   const links = data?.links ?? [];
+  const canEdit = hasPermission('orang_tua', 'edit');
+  const canDelete = hasPermission('users', 'delete') || hasPermission('orang_tua', 'delete');
 
   return (
     <div className="space-y-5">
@@ -410,18 +545,20 @@ export function ParentsPage() {
             Satu akun orang tua dapat dihubungkan dengan beberapa santri sekaligus untuk fitur Pindah Profil Anak tanpa logout.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedParentId(parents[0]?.user_id || '');
-            setSelectedStudentId('');
-            setLinkOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
-        >
-          <Link2 className="h-3.5 w-3.5" />
-          <span>Hubungkan Anak ke Orang Tua</span>
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedParentId(parents[0]?.user_id || '');
+              setSelectedStudentId('');
+              setLinkOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            <span>Hubungkan Anak ke Orang Tua</span>
+          </button>
+        )}
       </div>
 
       <DataTable
@@ -454,25 +591,169 @@ export function ParentsPage() {
                         <span className="font-semibold">{l.nama_santri}</span>{' '}
                         <span className="font-mono-num text-slate-500">({l.id_santri})</span>
                         <div className="text-[11px] text-slate-500">
-                          Kelas {l.kelas_nama || '-'} · {l.halaqah_nama || '-'} · {l.relationship}
+                          Kelas {l.kelas_nama || '-'} · {l.halaqah_nama || '-'} · {l.relationship} {l.is_primary ? '· Wali Utama' : ''}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => unlinkMut.mutate(l.id)}
-                        className="text-red-600 hover:text-red-800 p-1"
-                        title="Putus relasi"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canEdit && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditLink(l);
+                              setLinkForm({ relationship: l.relationship, is_primary: Boolean(l.is_primary) });
+                            }}
+                            className="text-[#0D47A1] hover:text-[#0A2647] p-1"
+                            title="Edit relasi"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setUnlinkTarget(l)}
+                            className="text-red-600 hover:text-red-800 p-1"
+                            title="Putus relasi"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               );
             },
           },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => (
+              <ActionButtons
+                onView={() => setViewParent(r)}
+                onEdit={
+                  canEdit
+                    ? () => {
+                        setEditParent(r);
+                        setParentForm({
+                          full_name: r.full_name,
+                          phone: r.phone || '',
+                          email: r.email || '',
+                          address: r.address || '',
+                          occupation: r.occupation || '',
+                          is_active: Boolean(r.is_active),
+                        });
+                      }
+                    : undefined
+                }
+                onDelete={canDelete ? () => setDeleteParent(r) : undefined}
+              />
+            ),
+          },
         ]}
       />
+
+      <Modal open={Boolean(viewParent)} onClose={() => setViewParent(null)} title="Detail Orang Tua / Wali" maxWidth="sm">
+        {viewParent && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+              <div className="col-span-2"><span className="text-slate-500 block">Nama Lengkap</span><strong className="text-sm">{viewParent.full_name}</strong></div>
+              <div><span className="text-slate-500 block">Username</span><strong className="font-mono-num">{viewParent.username}</strong></div>
+              <div><span className="text-slate-500 block">No. HP / WA</span><strong className="font-mono-num">{viewParent.phone || '-'}</strong></div>
+              <div><span className="text-slate-500 block">Email</span><strong>{viewParent.email || '-'}</strong></div>
+              <div><span className="text-slate-500 block">Pekerjaan</span><strong>{viewParent.occupation || '-'}</strong></div>
+              <div className="col-span-2"><span className="text-slate-500 block">Alamat</span><strong>{viewParent.address || '-'}</strong></div>
+            </div>
+            <div>
+              <div className="font-semibold mb-1.5">Santri Terhubung</div>
+              {links.filter((l) => l.parent_user_id === viewParent.user_id).length === 0 ? (
+                <p className="text-slate-500">Belum ada anak terhubung.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {links
+                    .filter((l) => l.parent_user_id === viewParent.user_id)
+                    .map((l) => (
+                      <div key={l.id} className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700">
+                        <div className="font-semibold">{l.nama_santri} ({l.id_santri})</div>
+                        <div className="text-slate-500">{l.relationship} · Kelas {l.kelas_nama || '-'} · {l.halaqah_nama || '-'}</div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setViewParent(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(editParent)} onClose={() => setEditParent(null)} title={`Edit Profil Orang Tua (${editParent?.username || ''})`} maxWidth="sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            editParentMut.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium mb-1">Nama Lengkap</label>
+            <input required value={parentForm.full_name} onChange={(e) => setParentForm((f) => ({ ...f, full_name: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">No. HP / WhatsApp</label>
+              <input value={parentForm.phone} onChange={(e) => setParentForm((f) => ({ ...f, phone: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Email</label>
+              <input type="email" value={parentForm.email} onChange={(e) => setParentForm((f) => ({ ...f, email: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Pekerjaan</label>
+            <input value={parentForm.occupation} onChange={(e) => setParentForm((f) => ({ ...f, occupation: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Alamat</label>
+            <textarea rows={2} value={parentForm.address} onChange={(e) => setParentForm((f) => ({ ...f, address: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={parentForm.is_active} onChange={(e) => setParentForm((f) => ({ ...f, is_active: e.target.checked }))} />
+            <span>Akun Aktif</span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEditParent(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={editParentMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(editLink)} onClose={() => setEditLink(null)} title={`Edit Relasi: ${editLink?.nama_santri || ''}`} maxWidth="sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            editLinkMut.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium mb-1">Hubungan</label>
+            <select value={linkForm.relationship} onChange={(e) => setLinkForm((f) => ({ ...f, relationship: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+              <option value="Ayah">Ayah</option>
+              <option value="Ibu">Ibu</option>
+              <option value="Wali">Wali</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={linkForm.is_primary} onChange={(e) => setLinkForm((f) => ({ ...f, is_primary: e.target.checked }))} />
+            <span>Wali Utama</span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEditLink(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={editLinkMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan Relasi</button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={linkOpen} onClose={() => setLinkOpen(false)} title="Hubungkan Santri ke Akun Orang Tua">
         <form
@@ -520,6 +801,24 @@ export function ParentsPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteParent)}
+        onClose={() => setDeleteParent(null)}
+        onConfirm={() => deleteParent && deleteParentMut.mutate(deleteParent.user_id)}
+        loading={deleteParentMut.isPending}
+        title="Hapus Akun Orang Tua"
+        description={`Yakin ingin menghapus akun orang tua "${deleteParent?.full_name}" (@${deleteParent?.username})? Data santri tidak akan ikut terhapus.`}
+      />
+
+      <ConfirmDialog
+        open={Boolean(unlinkTarget)}
+        onClose={() => setUnlinkTarget(null)}
+        onConfirm={() => unlinkTarget && unlinkMut.mutate(unlinkTarget.id)}
+        loading={unlinkMut.isPending}
+        title="Putus Relasi Orang Tua & Santri"
+        description={`Putuskan hubungan wali antara akun orang tua dengan santri ${unlinkTarget?.nama_santri}?`}
+      />
     </div>
   );
 }

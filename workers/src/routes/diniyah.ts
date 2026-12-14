@@ -6,6 +6,7 @@ import {
   resolveStudentScope,
 } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
+import { writeAuditLog } from '../utils/audit.ts';
 
 export const diniyahRoutes = new Hono<AppEnv>();
 
@@ -90,6 +91,63 @@ diniyahRoutes.post('/tahsin', requirePermission('tahsin', 'create'), async (c) =
   return c.json({ ok: true, id });
 });
 
+diniyahRoutes.put('/tahsin/:id', requirePermission('tahsin', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM tahsin_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data tahsin tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE tahsin_progress SET teacher_id = ?, assessment_date = ?, level = ?, page_or_section = ?, achievement = ?, score = ?, notes = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.teacher_id || null,
+      body.assessment_date,
+      body.level,
+      body.page_or_section,
+      body.achievement,
+      Number(body.score || 0),
+      body.notes || null,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_TAHSIN',
+    module: 'tahsin',
+    entityType: 'tahsin_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+diniyahRoutes.delete('/tahsin/:id', requirePermission('tahsin', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM tahsin_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data tahsin tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM tahsin_progress WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_TAHSIN',
+    module: 'tahsin',
+    entityType: 'tahsin_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
 // 2. IQRO
 diniyahRoutes.get('/iqro', async (c) => {
   const user = c.get('user');
@@ -156,6 +214,63 @@ diniyahRoutes.post('/iqro', requirePermission('iqro', 'create'), async (c) => {
     )
     .run();
   return c.json({ ok: true, id });
+});
+
+diniyahRoutes.put('/iqro/:id', requirePermission('iqro', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM iqro_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data iqro tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE iqro_progress SET teacher_id = ?, assessment_date = ?, jilid = ?, page = ?, achievement = ?, score = ?, notes = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.teacher_id || null,
+      body.assessment_date,
+      Number(body.jilid),
+      Number(body.page),
+      body.achievement,
+      Number(body.score || 0),
+      body.notes || null,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_IQRO',
+    module: 'iqro',
+    entityType: 'iqro_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+diniyahRoutes.delete('/iqro/:id', requirePermission('iqro', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM iqro_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data iqro tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM iqro_progress WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_IQRO',
+    module: 'iqro',
+    entityType: 'iqro_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
 });
 
 // 3. TILAWAH AL-QUR'AN
@@ -227,6 +342,64 @@ diniyahRoutes.post('/tilawah', requirePermission('tilawah', 'create'), async (c)
   return c.json({ ok: true, id });
 });
 
+diniyahRoutes.put('/tilawah/:id', requirePermission('tilawah', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM tilawah_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data tilawah tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE tilawah_progress SET teacher_id = ?, assessment_date = ?, juz = ?, surah_name = ?, page_or_ayat = ?, achievement = ?, score = ?, notes = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.teacher_id || null,
+      body.assessment_date,
+      Number(body.juz),
+      body.surah_name,
+      body.page_or_ayat,
+      body.achievement,
+      Number(body.score || 0),
+      body.notes || null,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_TILAWAH',
+    module: 'tilawah',
+    entityType: 'tilawah_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+diniyahRoutes.delete('/tilawah/:id', requirePermission('tilawah', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM tilawah_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data tilawah tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM tilawah_progress WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_TILAWAH',
+    module: 'tilawah',
+    entityType: 'tilawah_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
 // 4. HADITS ARBA'IN
 diniyahRoutes.get('/arbain', async (c) => {
   const user = c.get('user');
@@ -296,6 +469,64 @@ diniyahRoutes.post('/arbain', requirePermission('arbain', 'create'), async (c) =
   return c.json({ ok: true, id });
 });
 
+diniyahRoutes.put('/arbain/:id', requirePermission('arbain', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM arbain_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data Hadits Arbain tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE arbain_progress SET teacher_id = ?, hadith_number = ?, hadith_title = ?, memorization_status = ?, fluency = ?, lafaz_accuracy = ?, assessment_date = ?, notes = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.teacher_id || null,
+      Number(body.hadith_number),
+      body.hadith_title || null,
+      body.memorization_status || 'Lulus',
+      body.fluency,
+      Number(body.lafaz_accuracy || 0),
+      body.assessment_date,
+      body.notes || null,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_ARBAIN',
+    module: 'arbain',
+    entityType: 'arbain_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+diniyahRoutes.delete('/arbain/:id', requirePermission('arbain', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM arbain_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data Hadits Arbain tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM arbain_progress WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_ARBAIN',
+    module: 'arbain',
+    entityType: 'arbain_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
 // 5. TUHFATUL ATHFAL
 diniyahRoutes.get('/tuhfatul', async (c) => {
   const user = c.get('user');
@@ -363,4 +594,62 @@ diniyahRoutes.post('/tuhfatul', requirePermission('tuhfatul', 'create'), async (
     )
     .run();
   return c.json({ ok: true, id });
+});
+
+diniyahRoutes.put('/tuhfatul/:id', requirePermission('tuhfatul', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM tuhfatul_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data Tuhfatul Athfal tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE tuhfatul_progress SET teacher_id = ?, chapter_name = ?, bait_range = ?, lafaz_accuracy = ?, fluency = ?, harakat_accuracy = ?, assessment_date = ?, notes = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.teacher_id || null,
+      body.chapter_name,
+      body.bait_range,
+      Number(body.lafaz_accuracy || 0),
+      Number(body.fluency || 0),
+      Number(body.harakat_accuracy || 0),
+      body.assessment_date,
+      body.notes || null,
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_TUHFATUL',
+    module: 'tuhfatul',
+    entityType: 'tuhfatul_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+diniyahRoutes.delete('/tuhfatul/:id', requirePermission('tuhfatul', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM tuhfatul_progress WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data Tuhfatul Athfal tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM tuhfatul_progress WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_TUHFATUL',
+    module: 'tuhfatul',
+    entityType: 'tuhfatul_progress',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
 });

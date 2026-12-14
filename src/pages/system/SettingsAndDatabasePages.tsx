@@ -5,6 +5,8 @@ import { apiFetch } from '../../services/api.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
 import { DataTable } from '../../components/ui/DataTable.tsx';
+import { Modal } from '../../components/ui/Modal.tsx';
+import { ActionButtons } from '../../components/ui/ActionButtons.tsx';
 import { formatDateId } from '../../utils/format.ts';
 import type { AppSettings } from '../../types/index.ts';
 
@@ -23,7 +25,7 @@ export function AppSettingsPage() {
     institutionName: "Ma'had An-Nama'",
     description: '',
     footerText: '',
-    logoUrl: '',
+    logoUrl: '/assets/aistudio/Untitled_Design_2ce8126b.png',
   });
   const [security, setSecurity] = useState({
     sessionDurationHours: 24,
@@ -366,6 +368,7 @@ export function DatabasePage() {
 
 export function AuditLogsPage() {
   const [tab, setTab] = useState<'activity' | 'login'>('activity');
+  const [viewLog, setViewLog] = useState<{ kind: 'activity' | 'login'; row: Record<string, unknown> } | null>(null);
   const { data: auditData, isLoading: auditLoading } = useQuery({
     queryKey: ['system-audit-logs'],
     queryFn: () => apiFetch<{ logs: Record<string, unknown>[] }>('/system/audit-logs'),
@@ -409,6 +412,12 @@ export function AuditLogsPage() {
             { key: 'mod', header: 'Modul', render: (r) => String(r.module) },
             { key: 'act', header: 'Aksi', render: (r) => <span className="font-semibold text-xs">{String(r.action)}</span> },
             { key: 'ip', header: 'IP', render: (r) => <span className="font-mono-num text-xs text-slate-500">{String(r.ip_address || '-')}</span> },
+            {
+              key: 'actions',
+              header: 'Aksi',
+              align: 'right',
+              render: (r) => <ActionButtons viewTitle="Lihat Detail Log" onView={() => setViewLog({ kind: 'activity', row: r })} />,
+            },
           ]}
         />
       ) : (
@@ -431,9 +440,89 @@ export function AuditLogsPage() {
             },
             { key: 'reason', header: 'Keterangan', render: (r) => String(r.reason || '-') },
             { key: 'ip', header: 'IP Address', render: (r) => <span className="font-mono-num text-xs text-slate-500">{String(r.ip_address || '-')}</span> },
+            {
+              key: 'actions',
+              header: 'Aksi',
+              align: 'right',
+              render: (r) => <ActionButtons viewTitle="Lihat Detail Login" onView={() => setViewLog({ kind: 'login', row: r })} />,
+            },
           ]}
         />
       )}
+
+      <Modal
+        open={Boolean(viewLog)}
+        onClose={() => setViewLog(null)}
+        title={viewLog?.kind === 'activity' ? 'Detail Log Aktivitas' : 'Detail Riwayat Login'}
+        maxWidth="md"
+      >
+        {viewLog && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+              <div>
+                <span className="text-slate-500 block">Waktu</span>
+                <strong className="font-mono-num">{new Date(String(viewLog.row.created_at)).toLocaleString('id-ID')}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Username</span>
+                <strong className="font-mono-num">{String(viewLog.row.username || '-')}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">IP Address</span>
+                <strong className="font-mono-num">{String(viewLog.row.ip_address || '-')}</strong>
+              </div>
+              {viewLog.kind === 'activity' ? (
+                <>
+                  <div>
+                    <span className="text-slate-500 block">Modul / Aksi</span>
+                    <strong>{String(viewLog.row.module)} · {String(viewLog.row.action)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Tipe Entitas</span>
+                    <strong className="font-mono-num">{String(viewLog.row.entity_type || '-')}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">ID Entitas</span>
+                    <strong className="font-mono-num break-all">{String(viewLog.row.entity_id || '-')}</strong>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <span className="text-slate-500 block">Status</span>
+                    <strong>{viewLog.row.success ? 'Berhasil' : 'Gagal'}</strong>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-slate-500 block">Keterangan</span>
+                    <strong>{String(viewLog.row.reason || '-')}</strong>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-slate-500 block">User Agent</span>
+                    <p className="font-mono-num break-all text-slate-600 dark:text-slate-300">{String(viewLog.row.user_agent || '-')}</p>
+                  </div>
+                </>
+              )}
+            </div>
+            {viewLog.kind === 'activity' && Boolean(viewLog.row.details_json) && (
+              <div>
+                <div className="text-slate-500 mb-1">Payload Detail</div>
+                <pre className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono-num text-[11px] overflow-x-auto dark:border-slate-700 dark:bg-slate-800">
+                  {(() => {
+                    try {
+                      return JSON.stringify(JSON.parse(String(viewLog.row.details_json)), null, 2);
+                    } catch {
+                      return String(viewLog.row.details_json);
+                    }
+                  })()}
+                </pre>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setViewLog(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

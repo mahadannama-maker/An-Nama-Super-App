@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../services/api.ts';
+import { ActionButtons } from '../components/ui/ActionButtons.tsx';
+import { Modal } from '../components/ui/Modal.tsx';
 import { DAY_NAMES, formatDateId, formatRupiah } from '../utils/format.ts';
 
 function StatCard({
@@ -56,6 +58,19 @@ function StatCard({
 
 export function DashboardPage() {
   const { user, activeStudentId, activeChild } = useAuth();
+  const [viewSetoran, setViewSetoran] = useState<{
+    id: string;
+    setoran_date: string;
+    juz: number;
+    surah_name: string;
+    ayat_start: number;
+    ayat_end: number;
+    quality_score: number;
+    fluency_level: string;
+    points_earned: number;
+    teacher_name: string;
+    notes?: string | null;
+  } | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard-summary', user?.id, activeStudentId],
@@ -69,7 +84,7 @@ export function DashboardPage() {
         classStats?: { id: string; name: string; grade_level: string; student_count: number }[];
         topStudents?: { student_id: string; id_santri: string; nama_santri: string; kelas_nama: string; halaqah_nama: string; total_points: number; badge_name: string }[];
         recentActivities?: { id: string; setoran_date: string; setoran_time: string; juz: number; surah_name: string; quality_score: number; points_earned: number; id_santri: string; nama_santri: string; halaqah_nama: string }[];
-        recentSetoran?: { id: string; setoran_date: string; juz: number; surah_name: string; ayat_start: number; ayat_end: number; quality_score: number; fluency_level: string; points_earned: number; teacher_name: string }[];
+        recentSetoran?: { id: string; setoran_date: string; juz: number; surah_name: string; ayat_start: number; ayat_end: number; quality_score: number; fluency_level: string; points_earned: number; teacher_name: string; notes?: string | null }[];
         academicSchedules?: { id: string; day_of_week: number; start_time: string; end_time: string; subject_name: string; teacher_name: string; room: string }[];
         diniyahSchedules?: { id: string; day_of_week: number; start_time: string; end_time: string; activity_name: string; teacher_name: string; location: string }[];
         chartSetoran?: { date: string; count: number; points: number; avg_score: number }[];
@@ -243,7 +258,8 @@ export function DashboardPage() {
                   <th className="py-2 pr-4">Juz &amp; Surah</th>
                   <th className="py-2 pr-4">Kelancaran</th>
                   <th className="py-2 pr-4 text-right">Nilai</th>
-                  <th className="py-2 text-right">Poin</th>
+                  <th className="py-2 pr-4 text-right">Poin</th>
+                  <th className="py-2 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -255,8 +271,11 @@ export function DashboardPage() {
                     </td>
                     <td className="py-2.5 pr-4 text-slate-600 dark:text-slate-400">{sr.fluency_level}</td>
                     <td className="py-2.5 pr-4 text-right font-mono-num">{sr.quality_score}</td>
-                    <td className="py-2.5 text-right font-mono-num font-semibold text-[#0D47A1] dark:text-[#F4C542]">
+                    <td className="py-2.5 pr-4 text-right font-mono-num font-semibold text-[#0D47A1] dark:text-[#F4C542]">
                       +{sr.points_earned}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <ActionButtons onView={() => setViewSetoran(sr)} />
                     </td>
                   </tr>
                 ))}
@@ -264,6 +283,39 @@ export function DashboardPage() {
             </table>
           </div>
         </div>
+
+        <Modal open={Boolean(viewSetoran)} onClose={() => setViewSetoran(null)} title="Detail Setoran Tahfizh" maxWidth="sm">
+          {viewSetoran && (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Tanggal Setoran</span>
+                <span className="font-mono-num font-medium">{formatDateId(viewSetoran.setoran_date)}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Hafalan</span>
+                <span className="font-semibold">Juz {viewSetoran.juz} · {viewSetoran.surah_name} (Ayat {viewSetoran.ayat_start}–{viewSetoran.ayat_end})</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Kelancaran</span>
+                <span>{viewSetoran.fluency_level}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Nilai &amp; Poin</span>
+                <span className="font-mono-num font-semibold">{viewSetoran.quality_score} (+{viewSetoran.points_earned} poin)</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Musyrif / Pengampu</span>
+                <span>{viewSetoran.teacher_name || '-'}</span>
+              </div>
+              <div className="pt-1">
+                <div className="text-slate-500 mb-1">Catatan</div>
+                <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                  {viewSetoran.notes || '-'}
+                </div>
+              </div>
+            </div>
+          )}
+        </Modal>
       </div>
     );
   }

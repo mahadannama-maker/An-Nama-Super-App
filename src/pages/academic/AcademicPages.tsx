@@ -6,9 +6,57 @@ import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
 import { DataTable } from '../../components/ui/DataTable.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.tsx';
+import { ActionButtons } from '../../components/ui/ActionButtons.tsx';
 import { StudentAutocomplete } from '../../components/ui/StudentAutocomplete.tsx';
 import { DAY_NAMES } from '../../utils/format.ts';
 import { exportToExcel } from '../../utils/excel.ts';
+
+interface SubjectRow {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  kkm: number;
+  is_active?: number;
+}
+
+interface ScheduleRow {
+  id: string;
+  academic_class_id: string;
+  subject_id: string;
+  teacher_id: string;
+  semester_id?: string | null;
+  kelas_nama: string;
+  subject_name: string;
+  subject_code: string;
+  teacher_name: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  room: string | null;
+}
+
+interface GradeRow {
+  id: string;
+  student_id: string;
+  academic_class_id: string;
+  subject_id: string;
+  teacher_id?: string | null;
+  teacher_name?: string | null;
+  id_santri: string;
+  nama_santri: string;
+  kelas_nama: string;
+  subject_name: string;
+  kkm: number;
+  tugas_score: number;
+  uts_score: number;
+  uas_score: number;
+  final_score: number;
+  predicate: string;
+  semester_name: string;
+  notes?: string | null;
+}
 
 export function AcademicDashboardPage() {
   const { data: classesData } = useQuery({
@@ -17,7 +65,7 @@ export function AcademicDashboardPage() {
   });
   const { data: subjectsData } = useQuery({
     queryKey: ['academic-subjects'],
-    queryFn: () => apiFetch<{ subjects: { id: string; code: string; name: string; category: string; kkm: number }[] }>('/academic/subjects'),
+    queryFn: () => apiFetch<{ subjects: SubjectRow[] }>('/academic/subjects'),
   });
   const { data: schedulesData } = useQuery({
     queryKey: ['academic-schedules'],
@@ -72,32 +120,74 @@ export function SubjectsPage() {
   const { hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<SubjectRow | null>(null);
+  const [viewTarget, setViewTarget] = useState<SubjectRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SubjectRow | null>(null);
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Umum');
   const [kkm, setKkm] = useState(75);
+  const [isActive, setIsActive] = useState(true);
 
   const { data, isLoading } = useQuery({
     queryKey: ['academic-subjects'],
-    queryFn: () => apiFetch<{ subjects: { id: string; code: string; name: string; category: string; kkm: number }[] }>('/academic/subjects'),
+    queryFn: () => apiFetch<{ subjects: SubjectRow[] }>('/academic/subjects'),
   });
 
-  const mut = useMutation({
+  const openCreate = () => {
+    setEditTarget(null);
+    setCode('');
+    setName('');
+    setCategory('Umum');
+    setKkm(75);
+    setIsActive(true);
+    setFormOpen(true);
+  };
+
+  const openEdit = (row: SubjectRow) => {
+    setEditTarget(row);
+    setCode(row.code);
+    setName(row.name);
+    setCategory(row.category || 'Umum');
+    setKkm(Number(row.kkm ?? 75));
+    setIsActive(row.is_active !== 0);
+    setFormOpen(true);
+  };
+
+  const saveMut = useMutation({
     mutationFn: () =>
-      apiFetch('/academic/subjects', {
-        method: 'POST',
-        body: JSON.stringify({ code, name, category, kkm }),
-      }),
+      editTarget
+        ? apiFetch(`/academic/subjects/${editTarget.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ code, name, category, kkm, is_active: isActive }),
+          })
+        : apiFetch('/academic/subjects', {
+            method: 'POST',
+            body: JSON.stringify({ code, name, category, kkm }),
+          }),
     onSuccess: () => {
-      toast('Mata pelajaran ditambahkan.', 'success');
-      setOpen(false);
-      setCode('');
-      setName('');
+      toast(editTarget ? 'Mata pelajaran diperbarui.' : 'Mata pelajaran ditambahkan.', 'success');
+      setFormOpen(false);
+      setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ['academic-subjects'] });
     },
-    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menambah mapel', 'error'),
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menyimpan mapel', 'error'),
   });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch<{ message?: string }>(`/academic/subjects/${id}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      toast(res.message || 'Mata pelajaran berhasil dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['academic-subjects'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus mapel', 'error'),
+  });
+
+  const canEdit = hasPermission('akademik', 'edit');
+  const canDelete = hasPermission('akademik', 'delete');
 
   return (
     <div className="space-y-5">
@@ -106,7 +196,7 @@ export function SubjectsPage() {
         {hasPermission('akademik', 'create') && (
           <button
             type="button"
-            onClick={() => setOpen(true)}
+            onClick={openCreate}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0D47A1]"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -125,14 +215,67 @@ export function SubjectsPage() {
           { key: 'name', header: 'Mata Pelajaran', render: (r) => r.name },
           { key: 'cat', header: 'Kategori', render: (r) => r.category },
           { key: 'kkm', header: 'KKM', align: 'right', render: (r) => r.kkm },
+          {
+            key: 'status',
+            header: 'Status',
+            render: (r) => (
+              <span className={`text-xs font-semibold ${r.is_active === 0 ? 'text-slate-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                {r.is_active === 0 ? 'Nonaktif' : 'Aktif'}
+              </span>
+            ),
+          },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => (
+              <ActionButtons
+                onView={() => setViewTarget(r)}
+                onEdit={canEdit ? () => openEdit(r) : undefined}
+                onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+              />
+            ),
+          },
         ]}
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Tambah Mata Pelajaran" maxWidth="sm">
+      <Modal open={Boolean(viewTarget)} onClose={() => setViewTarget(null)} title="Detail Mata Pelajaran" maxWidth="sm">
+        {viewTarget && (
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-xs text-slate-500">Kode Mapel</div>
+                <div className="font-mono-num font-semibold">{viewTarget.code}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Status</div>
+                <div className="font-medium">{viewTarget.is_active === 0 ? 'Nonaktif' : 'Aktif'}</div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-xs text-slate-500">Nama Mata Pelajaran</div>
+                <div className="font-semibold text-[#0A2647] dark:text-white">{viewTarget.name}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Kategori</div>
+                <div className="font-medium">{viewTarget.category}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">KKM</div>
+                <div className="font-mono-num font-semibold">{viewTarget.kkm}</div>
+              </div>
+            </div>
+            <div className="flex justify-end pt-2">
+              <button type="button" onClick={() => setViewTarget(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editTarget ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran'} maxWidth="sm">
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            mut.mutate();
+            saveMut.mutate();
           }}
           className="space-y-4"
         >
@@ -158,12 +301,30 @@ export function SubjectsPage() {
               <input type="number" min={0} max={100} value={kkm} onChange={(e) => setKkm(Number(e.target.value))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
             </div>
           </div>
+          {editTarget && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="rounded border-slate-300" />
+              <span>Mata pelajaran aktif digunakan</span>
+            </label>
+          )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
-            <button type="submit" disabled={mut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan</button>
+            <button type="button" onClick={() => setFormOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={saveMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">
+              {saveMut.isPending ? 'Menyimpan...' : 'Simpan'}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Mata Pelajaran"
+        description={`Yakin ingin menghapus mata pelajaran "${deleteTarget?.name}" (${deleteTarget?.code})? Jika masih terhubung dengan jadwal atau nilai, statusnya akan dinonaktifkan.`}
+        confirmLabel="Ya, Hapus"
+      />
     </div>
   );
 }
@@ -173,7 +334,10 @@ export function SchedulesPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [kelasId, setKelasId] = useState('');
-  const [open, setOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<ScheduleRow | null>(null);
+  const [viewTarget, setViewTarget] = useState<ScheduleRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ScheduleRow | null>(null);
 
   const { data: classesData } = useQuery({
     queryKey: ['master-classes'],
@@ -194,19 +358,7 @@ export function SchedulesPage() {
       const sp = new URLSearchParams();
       if (kelasId) sp.set('kelasId', kelasId);
       if (activeStudentId) sp.set('studentId', activeStudentId);
-      return apiFetch<{
-        schedules: {
-          id: string;
-          kelas_nama: string;
-          subject_name: string;
-          subject_code: string;
-          teacher_name: string;
-          day_of_week: number;
-          start_time: string;
-          end_time: string;
-          room: string | null;
-        }[];
-      }>(`/academic/schedules?${sp.toString()}`);
+      return apiFetch<{ schedules: ScheduleRow[] }>(`/academic/schedules?${sp.toString()}`);
     },
   });
 
@@ -220,24 +372,67 @@ export function SchedulesPage() {
     room: 'R. 101',
   });
 
-  const createMut = useMutation({
-    mutationFn: () =>
-      apiFetch('/academic/schedules', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          academic_class_id: form.academic_class_id || classesData?.classes?.[0]?.id,
-          subject_id: form.subject_id || subjectsData?.subjects?.[0]?.id,
-          teacher_id: form.teacher_id || teachersData?.teachers?.[0]?.id,
-        }),
-      }),
+  const openCreate = () => {
+    setEditTarget(null);
+    setForm({
+      academic_class_id: classesData?.classes?.[0]?.id || '',
+      subject_id: subjectsData?.subjects?.[0]?.id || '',
+      teacher_id: teachersData?.teachers?.[0]?.id || '',
+      day_of_week: 1,
+      start_time: '07:30',
+      end_time: '09:00',
+      room: 'R. 101',
+    });
+    setFormOpen(true);
+  };
+
+  const openEdit = (row: ScheduleRow) => {
+    setEditTarget(row);
+    setForm({
+      academic_class_id: row.academic_class_id,
+      subject_id: row.subject_id,
+      teacher_id: row.teacher_id,
+      day_of_week: row.day_of_week,
+      start_time: row.start_time,
+      end_time: row.end_time,
+      room: row.room || '',
+    });
+    setFormOpen(true);
+  };
+
+  const saveMut = useMutation({
+    mutationFn: () => {
+      const payload = {
+        ...form,
+        academic_class_id: form.academic_class_id || classesData?.classes?.[0]?.id,
+        subject_id: form.subject_id || subjectsData?.subjects?.[0]?.id,
+        teacher_id: form.teacher_id || teachersData?.teachers?.[0]?.id,
+      };
+      return editTarget
+        ? apiFetch(`/academic/schedules/${editTarget.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+        : apiFetch('/academic/schedules', { method: 'POST', body: JSON.stringify(payload) });
+    },
     onSuccess: () => {
-      toast('Jadwal pelajaran ditambahkan.', 'success');
-      setOpen(false);
+      toast(editTarget ? 'Jadwal pelajaran diperbarui.' : 'Jadwal pelajaran ditambahkan.', 'success');
+      setFormOpen(false);
+      setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ['academic-schedules'] });
     },
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menyimpan jadwal', 'error'),
   });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/academic/schedules/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Jadwal pelajaran dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['academic-schedules'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus jadwal', 'error'),
+  });
+
+  const canEdit = hasPermission('akademik', 'edit');
+  const canDelete = hasPermission('akademik', 'delete');
 
   return (
     <div className="space-y-5">
@@ -260,7 +455,7 @@ export function SchedulesPage() {
           {hasPermission('akademik', 'create') && (
             <button
               type="button"
-              onClick={() => setOpen(true)}
+              onClick={openCreate}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -282,14 +477,58 @@ export function SchedulesPage() {
           { key: 'subject', header: 'Mata Pelajaran', render: (r) => `${r.subject_name} (${r.subject_code})` },
           { key: 'teacher', header: 'Guru Pengajar', render: (r) => r.teacher_name },
           { key: 'room', header: 'Ruang', render: (r) => r.room || '-' },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => (
+              <ActionButtons
+                onView={() => setViewTarget(r)}
+                onEdit={canEdit ? () => openEdit(r) : undefined}
+                onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+              />
+            ),
+          },
         ]}
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Tambah Jadwal Pelajaran">
+      <Modal open={Boolean(viewTarget)} onClose={() => setViewTarget(null)} title="Detail Jadwal Pelajaran" maxWidth="sm">
+        {viewTarget && (
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-xs text-slate-500">Hari &amp; Jam</div>
+                <div className="font-semibold">{DAY_NAMES[viewTarget.day_of_week]} · {viewTarget.start_time} – {viewTarget.end_time}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Kelas Akademik</div>
+                <div className="font-semibold">Kelas {viewTarget.kelas_nama}</div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-xs text-slate-500">Mata Pelajaran</div>
+                <div className="font-semibold text-[#0A2647] dark:text-white">{viewTarget.subject_name} ({viewTarget.subject_code})</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Guru Pengajar</div>
+                <div className="font-medium">{viewTarget.teacher_name}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Ruang</div>
+                <div className="font-medium">{viewTarget.room || '-'}</div>
+              </div>
+            </div>
+            <div className="flex justify-end pt-2">
+              <button type="button" onClick={() => setViewTarget(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editTarget ? 'Edit Jadwal Pelajaran' : 'Tambah Jadwal Pelajaran'}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            createMut.mutate();
+            saveMut.mutate();
           }}
           className="space-y-4"
         >
@@ -336,11 +575,23 @@ export function SchedulesPage() {
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
-            <button type="submit" disabled={createMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan</button>
+            <button type="button" onClick={() => setFormOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={saveMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">
+              {saveMut.isPending ? 'Menyimpan...' : 'Simpan'}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Jadwal Pelajaran"
+        description={`Yakin ingin menghapus jadwal ${deleteTarget?.subject_name} untuk Kelas ${deleteTarget?.kelas_nama} (${DAY_NAMES[deleteTarget?.day_of_week ?? 1]} ${deleteTarget?.start_time})?`}
+        confirmLabel="Ya, Hapus"
+      />
     </div>
   );
 }
@@ -349,7 +600,10 @@ export function GradesPage() {
   const { activeStudentId, hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<GradeRow | null>(null);
+  const [viewTarget, setViewTarget] = useState<GradeRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<GradeRow | null>(null);
 
   const { data: subjectsData } = useQuery({
     queryKey: ['academic-subjects'],
@@ -362,22 +616,7 @@ export function GradesPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['academic-grades', activeStudentId],
-    queryFn: () => apiFetch<{
-      grades: {
-        id: string;
-        id_santri: string;
-        nama_santri: string;
-        kelas_nama: string;
-        subject_name: string;
-        kkm: number;
-        tugas_score: number;
-        uts_score: number;
-        uas_score: number;
-        final_score: number;
-        predicate: string;
-        semester_name: string;
-      }[];
-    }>(`/academic/grades${activeStudentId ? `?studentId=${activeStudentId}` : ''}`),
+    queryFn: () => apiFetch<{ grades: GradeRow[] }>(`/academic/grades${activeStudentId ? `?studentId=${activeStudentId}` : ''}`),
   });
 
   const [form, setForm] = useState({
@@ -390,25 +629,77 @@ export function GradesPage() {
     notes: '',
   });
 
+  const openCreate = () => {
+    setEditTarget(null);
+    setForm({
+      student_id: '',
+      subject_id: subjectsData?.subjects?.[0]?.id || '',
+      teacher_id: teachersData?.teachers?.[0]?.id || '',
+      tugas_score: 85,
+      uts_score: 85,
+      uas_score: 88,
+      notes: '',
+    });
+    setFormOpen(true);
+  };
+
+  const openEdit = (row: GradeRow) => {
+    setEditTarget(row);
+    setForm({
+      student_id: row.student_id,
+      subject_id: row.subject_id,
+      teacher_id: row.teacher_id || '',
+      tugas_score: Number(row.tugas_score ?? 0),
+      uts_score: Number(row.uts_score ?? 0),
+      uas_score: Number(row.uas_score ?? 0),
+      notes: row.notes || '',
+    });
+    setFormOpen(true);
+  };
+
   const saveMut = useMutation({
     mutationFn: () =>
-      apiFetch('/academic/grades', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          subject_id: form.subject_id || subjectsData?.subjects?.[0]?.id,
-          teacher_id: form.teacher_id || teachersData?.teachers?.[0]?.id,
-        }),
-      }),
+      editTarget
+        ? apiFetch(`/academic/grades/${editTarget.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              teacher_id: form.teacher_id || null,
+              tugas_score: form.tugas_score,
+              uts_score: form.uts_score,
+              uas_score: form.uas_score,
+              notes: form.notes,
+            }),
+          })
+        : apiFetch('/academic/grades', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...form,
+              subject_id: form.subject_id || subjectsData?.subjects?.[0]?.id,
+              teacher_id: form.teacher_id || teachersData?.teachers?.[0]?.id,
+            }),
+          }),
     onSuccess: () => {
-      toast('Nilai akademik berhasil disimpan.', 'success');
-      setOpen(false);
+      toast(editTarget ? 'Nilai akademik berhasil diperbarui.' : 'Nilai akademik berhasil disimpan.', 'success');
+      setFormOpen(false);
+      setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ['academic-grades'] });
     },
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menyimpan nilai', 'error'),
   });
 
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/academic/grades/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Data nilai akademik dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['academic-grades'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus nilai', 'error'),
+  });
+
   const grades = data?.grades ?? [];
+  const canEdit = hasPermission('akademik', 'edit');
+  const canDelete = hasPermission('akademik', 'delete');
 
   return (
     <div className="space-y-5">
@@ -418,7 +709,7 @@ export function GradesPage() {
           <button
             type="button"
             onClick={() => {
-              exportToExcel(grades, 'Rekap_Nilai_Akademik.xlsx');
+              exportToExcel(grades as unknown as Record<string, unknown>[], 'Rekap_Nilai_Akademik.xlsx');
               toast('Excel rekap nilai diunduh.', 'success');
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
@@ -429,7 +720,7 @@ export function GradesPage() {
           {hasPermission('akademik', 'create') && (
             <button
               type="button"
-              onClick={() => setOpen(true)}
+              onClick={openCreate}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A2647] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0D47A1]"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -460,14 +751,78 @@ export function GradesPage() {
           { key: 'uts', header: 'UTS', align: 'right', render: (r) => r.uts_score },
           { key: 'uas', header: 'UAS', align: 'right', render: (r) => r.uas_score },
           { key: 'final', header: 'Nilai Akhir', align: 'right', render: (r) => <span className="font-bold text-[#0D47A1] dark:text-[#F4C542]">{r.final_score} ({r.predicate})</span> },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => (
+              <ActionButtons
+                onView={() => setViewTarget(r)}
+                onEdit={canEdit ? () => openEdit(r) : undefined}
+                onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+              />
+            ),
+          },
         ]}
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Input Nilai Akademik">
+      <Modal open={Boolean(viewTarget)} onClose={() => setViewTarget(null)} title="Detail Nilai Akademik">
+        {viewTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+              <div className="font-semibold text-[#0A2647] dark:text-white">{viewTarget.nama_santri}</div>
+              <div className="text-xs text-slate-500 font-mono-num">
+                {viewTarget.id_santri} · Kelas {viewTarget.kelas_nama} · {viewTarget.semester_name}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <div className="text-slate-500">Mata Pelajaran (KKM {viewTarget.kkm})</div>
+                <div className="font-semibold text-sm">{viewTarget.subject_name}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Guru Pengampu</div>
+                <div className="font-medium text-sm">{viewTarget.teacher_name || '-'}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-[11px] text-slate-500">Tugas</div>
+                <div className="font-mono-num font-bold text-base">{viewTarget.tugas_score}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-[11px] text-slate-500">UTS</div>
+                <div className="font-mono-num font-bold text-base">{viewTarget.uts_score}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-[11px] text-slate-500">UAS</div>
+                <div className="font-mono-num font-bold text-base">{viewTarget.uas_score}</div>
+              </div>
+              <div className="rounded-lg border border-[#BBDEFB] bg-[#E3F2FD]/60 p-2.5 dark:border-slate-700 dark:bg-slate-800">
+                <div className="text-[11px] text-slate-500">Akhir</div>
+                <div className="font-mono-num font-bold text-base text-[#0D47A1] dark:text-[#F4C542]">
+                  {viewTarget.final_score} ({viewTarget.predicate})
+                </div>
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Catatan Guru</div>
+              <div className="mt-1 rounded-lg border border-slate-200 p-2.5 text-xs dark:border-slate-700">
+                {viewTarget.notes || '-'}
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setViewTarget(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editTarget ? 'Edit Nilai Akademik' : 'Input Nilai Akademik'}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!form.student_id) {
+            if (!editTarget && !form.student_id) {
               toast('Pilih santri terlebih dahulu.', 'error');
               return;
             }
@@ -475,20 +830,32 @@ export function GradesPage() {
           }}
           className="space-y-4"
         >
-          <div>
-            <label className="block text-xs font-medium mb-1">Santri</label>
-            <StudentAutocomplete value={form.student_id} onChange={(sid) => setForm((f) => ({ ...f, student_id: sid }))} />
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium mb-1">Mata Pelajaran</label>
-              <select value={form.subject_id || subjectsData?.subjects?.[0]?.id || ''} onChange={(e) => setForm((f) => ({ ...f, subject_id: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
-                {(subjectsData?.subjects ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+          {editTarget ? (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/70">
+              <div className="font-semibold text-sm text-[#0A2647] dark:text-white">{editTarget.nama_santri}</div>
+              <div className="text-slate-500">
+                {editTarget.id_santri} · Kelas {editTarget.kelas_nama} · Mapel: <strong>{editTarget.subject_name}</strong>
+              </div>
             </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium mb-1">Santri</label>
+              <StudentAutocomplete value={form.student_id} onChange={(sid) => setForm((f) => ({ ...f, student_id: sid }))} />
+            </div>
+          )}
+          <div className={editTarget ? '' : 'grid sm:grid-cols-2 gap-3'}>
+            {!editTarget && (
+              <div>
+                <label className="block text-xs font-medium mb-1">Mata Pelajaran</label>
+                <select value={form.subject_id || subjectsData?.subjects?.[0]?.id || ''} onChange={(e) => setForm((f) => ({ ...f, subject_id: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+                  {(subjectsData?.subjects ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium mb-1">Guru Pengampu</label>
-              <select value={form.teacher_id || teachersData?.teachers?.[0]?.id || ''} onChange={(e) => setForm((f) => ({ ...f, teacher_id: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+              <select value={form.teacher_id} onChange={(e) => setForm((f) => ({ ...f, teacher_id: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+                <option value="">-- Pilih Guru --</option>
                 {(teachersData?.teachers ?? []).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
               </select>
             </div>
@@ -507,12 +874,28 @@ export function GradesPage() {
               <input type="number" min={0} max={100} value={form.uas_score} onChange={(e) => setForm((f) => ({ ...f, uas_score: Number(e.target.value) }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
             </div>
           </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Catatan Guru</label>
+            <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Catatan perkembangan belajar..." className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
-            <button type="submit" disabled={saveMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">Simpan Nilai</button>
+            <button type="button" onClick={() => setFormOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={saveMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">
+              {saveMut.isPending ? 'Menyimpan...' : 'Simpan Nilai'}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Data Nilai"
+        description={`Yakin ingin menghapus nilai ${deleteTarget?.subject_name} milik ${deleteTarget?.nama_santri}?`}
+        confirmLabel="Ya, Hapus"
+      />
     </div>
   );
 }
@@ -568,10 +951,10 @@ export function RaporPage() {
           <div className="flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <img
-                src={identity.logoUrl || '/src/assets/images/annama_crest_logo_1797221512478.jpg'}
+                src={identity.logoUrl || '/assets/aistudio/Untitled_Design_2ce8126b.png'}
                 alt="Logo"
                 referrerPolicy="no-referrer"
-                className="h-12 w-12 rounded-lg object-cover"
+                className="h-12 w-12 rounded-lg bg-white p-0.5 object-contain"
               />
               <div>
                 <h2 className="text-base font-bold text-[#0A2647] dark:text-white">{identity.institutionName}</h2>

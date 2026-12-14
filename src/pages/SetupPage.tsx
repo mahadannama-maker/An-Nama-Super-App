@@ -120,10 +120,10 @@ export function SetupPage() {
         />
         <div className="relative z-10 flex items-center gap-3">
           <img
-            src={identity.logoUrl || '/src/assets/images/annama_crest_logo_1797221512478.jpg'}
+            src={identity.logoUrl || '/assets/aistudio/Untitled_Design_2ce8126b.png'}
             alt="Logo"
             referrerPolicy="no-referrer"
-            className="h-12 w-12 rounded-xl bg-white p-1 object-cover"
+            className="h-12 w-12 rounded-xl bg-white p-1 object-contain"
           />
           <div>
             <div className="text-lg font-bold">{identity.appName}</div>

@@ -169,10 +169,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3.5">
         <Link to="/" onClick={() => setMobileOpen(false)} className="flex items-center gap-3 min-w-0">
           <img
-            src={identity.logoUrl || '/src/assets/images/annama_crest_logo_1797221512478.jpg'}
+            src={identity.logoUrl || '/assets/aistudio/Untitled_Design_2ce8126b.png'}
             alt={identity.institutionName}
             referrerPolicy="no-referrer"
-            className="h-9 w-9 rounded-lg object-cover bg-white shrink-0 border border-[#C69214]/40"
+            className="h-9 w-9 rounded-lg object-contain p-0.5 bg-white shrink-0 border border-[#C69214]/40"
           />
           {(!collapsed || isMobile) && (
             <div className="min-w-0">

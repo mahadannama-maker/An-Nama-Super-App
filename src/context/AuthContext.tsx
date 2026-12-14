@@ -24,8 +24,16 @@ const DEFAULT_IDENTITY: AppIdentity = {
   institutionName: "Ma'had An-Nama'",
   description: "Sistem Informasi Pendidikan dan Manajemen Pesantren Terpadu",
   footerText: "© 2026 Ma'had An-Nama'",
-  logoUrl: '/src/assets/images/annama_crest_logo_1797221512478.jpg',
+  logoUrl: '/assets/aistudio/Untitled_Design_2ce8126b.png',
 };
+
+function normalizeIdentity(raw?: Partial<AppIdentity> | null): AppIdentity {
+  const merged = { ...DEFAULT_IDENTITY, ...(raw || {}) };
+  if (!merged.logoUrl || merged.logoUrl.includes('annama_crest_logo_')) {
+    merged.logoUrl = DEFAULT_IDENTITY.logoUrl;
+  }
+  return merged;
+}
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -69,7 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const status = await apiFetch<{ needsSetup: boolean; identity?: AppIdentity }>('/auth/setup-status');
       setNeedsSetup(status.needsSetup);
       if (status.identity) {
-        setIdentity({ ...DEFAULT_IDENTITY, ...status.identity });
+        setIdentity(normalizeIdentity(status.identity));
       }
       if (status.needsSetup) {
         setUser(null);
@@ -83,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(me.user);
         setSettings(me.settings || {});
         if (me.settings?.identity) {
-          setIdentity({ ...DEFAULT_IDENTITY, ...me.settings.identity });
+          setIdentity(normalizeIdentity(me.settings.identity));
         }
         if (me.user.roleCode === 'orang_tua') {
           const currentValid = me.user.linkedChildren.some((c) => c.student_id === activeStudentId);

@@ -6,6 +6,7 @@ import {
   resolveStudentScope,
 } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
+import { writeAuditLog } from '../utils/audit.ts';
 
 export const academicRoutes = new Hono<AppEnv>();
 
@@ -29,6 +30,86 @@ academicRoutes.post('/subjects', requirePermission('akademik', 'create'), async 
     .bind(id, body.code, body.name, body.category || 'Umum', Number(body.kkm || 75), now, now)
     .run();
   return c.json({ ok: true, id });
+});
+
+academicRoutes.put('/subjects/:id', requirePermission('akademik', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const code = String(body.code || '').trim();
+  const name = String(body.name || '').trim();
+  const category = ['Umum', 'Diniyah', 'Muatan Lokal'].includes(String(body.category)) ? String(body.category) : 'Umum';
+  if (!code || !name) return c.json({ error: 'Kode dan nama mata pelajaran wajib diisi.' }, 400);
+
+  const existing = await db.prepare('SELECT id FROM subjects WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Mata pelajaran tidak ditemukan.' }, 404);
+
+  const dup = await db.prepare('SELECT id FROM subjects WHERE code = ? AND id != ?').bind(code, id).first();
+  if (dup) return c.json({ error: `Kode mapel "${code}" sudah digunakan.` }, 409);
+
+  await db
+    .prepare('UPDATE subjects SET code = ?, name = ?, category = ?, kkm = ?, is_active = ?, updated_at = ? WHERE id = ?')
+    .bind(code, name, category, Number(body.kkm ?? 75), body.is_active === false || body.is_active === 0 ? 0 : 1, new Date().toISOString(), id)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_SUBJECT',
+    module: 'akademik',
+    entityType: 'subject',
+    entityId: id,
+    details: { code, name },
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+academicRoutes.delete('/subjects/:id', requirePermission('akademik', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id, name FROM subjects WHERE id = ?').bind(id).first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Mata pelajaran tidak ditemukan.' }, 404);
+
+  const refs = await db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM schedules WHERE subject_id = ?) +
+        (SELECT COUNT(*) FROM academic_grades WHERE subject_id = ?) as total`
+    )
+    .bind(id, id)
+    .first<{ total: number }>();
+
+  if (refs && refs.total > 0) {
+    await db
+      .prepare('UPDATE subjects SET is_active = 0, updated_at = ? WHERE id = ?')
+      .bind(new Date().toISOString(), id)
+      .run();
+    await writeAuditLog(db, {
+      userId: actor.id,
+      username: actor.username,
+      action: 'DEACTIVATE_SUBJECT',
+      module: 'akademik',
+      entityType: 'subject',
+      entityId: id,
+      ipAddress: c.get('ipAddress'),
+    });
+    return c.json({ ok: true, mode: 'deactivated', message: `${existing.name} masih dipakai pada jadwal/nilai sehingga dinonaktifkan.` });
+  }
+
+  await db.prepare('DELETE FROM subjects WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_SUBJECT',
+    module: 'akademik',
+    entityType: 'subject',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true, mode: 'deleted', message: `${existing.name} berhasil dihapus.` });
 });
 
 // Academic Schedules (MUST use academic_class_id)
@@ -107,6 +188,64 @@ academicRoutes.post('/schedules', requirePermission('akademik', 'create'), async
     .run();
 
   return c.json({ ok: true, id });
+});
+
+academicRoutes.put('/schedules/:id', requirePermission('akademik', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM schedules WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Jadwal tidak ditemukan.' }, 404);
+
+  await db
+    .prepare(
+      `UPDATE schedules SET academic_class_id = ?, subject_id = ?, teacher_id = ?, day_of_week = ?, start_time = ?, end_time = ?, room = ?, updated_at = ?
+       WHERE id = ?`
+    )
+    .bind(
+      body.academic_class_id,
+      body.subject_id,
+      body.teacher_id,
+      Number(body.day_of_week),
+      body.start_time,
+      body.end_time,
+      body.room || null,
+      new Date().toISOString(),
+      id
+    )
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_SCHEDULE',
+    module: 'akademik',
+    entityType: 'schedule',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
+});
+
+academicRoutes.delete('/schedules/:id', requirePermission('akademik', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM schedules WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Jadwal tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM schedules WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_SCHEDULE',
+    module: 'akademik',
+    entityType: 'schedule',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
 });
 
 // Academic Grades (uses academic_class_id + student_id)
@@ -214,6 +353,62 @@ academicRoutes.post('/grades', requirePermission('akademik', 'create'), async (c
     .run();
 
   return c.json({ ok: true, final_score: finalScore, predicate });
+});
+
+academicRoutes.put('/grades/:id', requirePermission('akademik', 'edit'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const existing = await db.prepare('SELECT id FROM academic_grades WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data nilai tidak ditemukan.' }, 404);
+
+  const tugas = Number(body.tugas_score ?? 0);
+  const uts = Number(body.uts_score ?? 0);
+  const uas = Number(body.uas_score ?? 0);
+  const finalScore = Math.round((tugas * 0.3 + uts * 0.3 + uas * 0.4) * 10) / 10;
+  const predicate = finalScore >= 90 ? 'A' : finalScore >= 80 ? 'B' : finalScore >= 70 ? 'C' : 'D';
+  const now = new Date().toISOString();
+
+  await db
+    .prepare(
+      `UPDATE academic_grades SET teacher_id = ?, tugas_score = ?, uts_score = ?, uas_score = ?, final_score = ?, predicate = ?, notes = ?, updated_at = ?, updated_by = ?
+       WHERE id = ?`
+    )
+    .bind(body.teacher_id || null, tugas, uts, uas, finalScore, predicate, body.notes || null, now, actor.id, id)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_GRADE',
+    module: 'akademik',
+    entityType: 'academic_grade',
+    entityId: id,
+    details: { finalScore, predicate },
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true, final_score: finalScore, predicate });
+});
+
+academicRoutes.delete('/grades/:id', requirePermission('akademik', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id FROM academic_grades WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Data nilai tidak ditemukan.' }, 404);
+
+  await db.prepare('DELETE FROM academic_grades WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_GRADE',
+    module: 'akademik',
+    entityType: 'academic_grade',
+    entityId: id,
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true });
 });
 
 academicRoutes.get('/rapor/:studentId', async (c) => {

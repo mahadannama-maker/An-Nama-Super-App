@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { type AppEnv, requireAuth, requirePermission } from '../middleware/auth.ts';
 import { generateId, hashPassword } from '../utils/crypto.ts';
+import { writeAuditLog } from '../utils/audit.ts';
 
 export const masterRoutes = new Hono<AppEnv>();
 
@@ -46,25 +47,100 @@ masterRoutes.post('/classes', requirePermission('kelas', 'create'), async (c) =>
 });
 
 masterRoutes.put('/classes/:id', requirePermission('kelas', 'edit'), async (c) => {
+  const actor = c.get('user');
   const db = c.env.DB;
   const id = c.req.param('id');
   const body = await c.req.json<Record<string, any>>();
+  const gradeLevel = String(body.grade_level || '').trim();
+  const name = String(body.name || '').trim();
+  if (!['VII', 'VIII', 'IX', 'X', 'XI', 'XII'].includes(gradeLevel) || !name) {
+    return c.json({ error: 'Jenjang (VII-XII) dan nama kelas wajib valid.' }, 400);
+  }
+  const existing = await db.prepare('SELECT id FROM academic_classes WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Kelas akademik tidak ditemukan.' }, 404);
+
   await db
     .prepare(
       `UPDATE academic_classes SET grade_level = ?, name = ?, homeroom_teacher_id = ?, capacity = ?, is_active = ?, updated_at = ?
        WHERE id = ?`
     )
     .bind(
-      body.grade_level,
-      body.name,
+      gradeLevel,
+      name,
       body.homeroom_teacher_id || null,
       Number(body.capacity) || 32,
-      body.is_active === false ? 0 : 1,
+      body.is_active === false || body.is_active === 0 ? 0 : 1,
       new Date().toISOString(),
       id
     )
     .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_ACADEMIC_CLASS',
+    module: 'kelas',
+    entityType: 'academic_class',
+    entityId: id,
+    details: { gradeLevel, name },
+    ipAddress: c.get('ipAddress'),
+  });
   return c.json({ ok: true });
+});
+
+masterRoutes.delete('/classes/:id', requirePermission('kelas', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id, name FROM academic_classes WHERE id = ?').bind(id).first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Kelas akademik tidak ditemukan.' }, 404);
+
+  const refCount = await db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM students WHERE kelas_id = ?) +
+        (SELECT COUNT(*) FROM schedules WHERE academic_class_id = ?) +
+        (SELECT COUNT(*) FROM academic_grades WHERE academic_class_id = ?) +
+        (SELECT COUNT(*) FROM student_class_history WHERE academic_class_id = ?) as total`
+    )
+    .bind(id, id, id, id)
+    .first<{ total: number }>();
+
+  const now = new Date().toISOString();
+  if (refCount && refCount.total > 0) {
+    await db
+      .prepare('UPDATE academic_classes SET is_active = 0, updated_at = ? WHERE id = ?')
+      .bind(now, id)
+      .run();
+    await writeAuditLog(db, {
+      userId: actor.id,
+      username: actor.username,
+      action: 'DEACTIVATE_ACADEMIC_CLASS',
+      module: 'kelas',
+      entityType: 'academic_class',
+      entityId: id,
+      details: { name: existing.name },
+      ipAddress: c.get('ipAddress'),
+    });
+    return c.json({
+      ok: true,
+      mode: 'deactivated',
+      message: `Kelas ${existing.name} masih memiliki riwayat santri/jadwal/nilai sehingga dinonaktifkan.`,
+    });
+  }
+
+  await db.prepare('DELETE FROM academic_classes WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_ACADEMIC_CLASS',
+    module: 'kelas',
+    entityType: 'academic_class',
+    entityId: id,
+    details: { name: existing.name },
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true, mode: 'deleted', message: `Kelas ${existing.name} berhasil dihapus.` });
 });
 
 // Halaqahs (Diniyah groups — strictly separate from academic classes)
@@ -103,16 +179,23 @@ masterRoutes.post('/halaqahs', requirePermission('halaqah', 'create'), async (c)
 });
 
 masterRoutes.put('/halaqahs/:id', requirePermission('halaqah', 'edit'), async (c) => {
+  const actor = c.get('user');
   const db = c.env.DB;
   const id = c.req.param('id');
   const body = await c.req.json<Record<string, any>>();
+  const name = String(body.name || '').trim();
+  if (!name) return c.json({ error: 'Nama halaqah wajib diisi.' }, 400);
+
+  const existing = await db.prepare('SELECT id FROM halaqahs WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Halaqah tidak ditemukan.' }, 404);
+
   await db
     .prepare(
       `UPDATE halaqahs SET name = ?, period = ?, teacher_id = ?, musyrif_id = ?, description = ?, is_archived = ?, updated_at = ?
        WHERE id = ?`
     )
     .bind(
-      body.name,
+      name,
       body.period || '2026/2027',
       body.teacher_id || null,
       body.musyrif_id || null,
@@ -122,7 +205,74 @@ masterRoutes.put('/halaqahs/:id', requirePermission('halaqah', 'edit'), async (c
       id
     )
     .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_HALAQAH',
+    module: 'halaqah',
+    entityType: 'halaqah',
+    entityId: id,
+    details: { name },
+    ipAddress: c.get('ipAddress'),
+  });
   return c.json({ ok: true });
+});
+
+masterRoutes.delete('/halaqahs/:id', requirePermission('halaqah', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db.prepare('SELECT id, name FROM halaqahs WHERE id = ?').bind(id).first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Halaqah tidak ditemukan.' }, 404);
+
+  const refCount = await db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM students WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM tahfizh_setoran WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM student_halaqah_history WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM tahsin_progress WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM iqro_progress WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM tilawah_progress WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM arbain_progress WHERE halaqah_id = ?) +
+        (SELECT COUNT(*) FROM tuhfatul_progress WHERE halaqah_id = ?) as total`
+    )
+    .bind(id, id, id, id, id, id, id, id)
+    .first<{ total: number }>();
+
+  const now = new Date().toISOString();
+  if (refCount && refCount.total > 0) {
+    await db.prepare('UPDATE halaqahs SET is_archived = 1, updated_at = ? WHERE id = ?').bind(now, id).run();
+    await writeAuditLog(db, {
+      userId: actor.id,
+      username: actor.username,
+      action: 'ARCHIVE_HALAQAH',
+      module: 'halaqah',
+      entityType: 'halaqah',
+      entityId: id,
+      details: { name: existing.name },
+      ipAddress: c.get('ipAddress'),
+    });
+    return c.json({
+      ok: true,
+      mode: 'archived',
+      message: `${existing.name} memiliki riwayat santri/hafalan sehingga diarsipkan.`,
+    });
+  }
+
+  await db.prepare('DELETE FROM halaqahs WHERE id = ?').bind(id).run();
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_HALAQAH',
+    module: 'halaqah',
+    entityType: 'halaqah',
+    entityId: id,
+    details: { name: existing.name },
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true, mode: 'deleted', message: `${existing.name} berhasil dihapus.` });
 });
 
 // Teachers & Staff
@@ -189,9 +339,16 @@ masterRoutes.post('/teachers', requirePermission('guru', 'create'), async (c) =>
 });
 
 masterRoutes.put('/teachers/:id', requirePermission('guru', 'edit'), async (c) => {
+  const actor = c.get('user');
   const db = c.env.DB;
   const id = c.req.param('id');
   const body = await c.req.json<Record<string, any>>();
+  const fullName = String(body.full_name || '').trim();
+  if (!fullName) return c.json({ error: 'Nama guru wajib diisi.' }, 400);
+
+  const existing = await db.prepare('SELECT id FROM teachers WHERE id = ? AND deleted_at IS NULL').bind(id).first();
+  if (!existing) return c.json({ error: 'Data guru tidak ditemukan.' }, 404);
+
   await db
     .prepare(
       `UPDATE teachers SET employee_code = ?, full_name = ?, gender = ?, specialization = ?, phone = ?, email = ?, status = ?, updated_at = ?
@@ -199,7 +356,7 @@ masterRoutes.put('/teachers/:id', requirePermission('guru', 'edit'), async (c) =
     )
     .bind(
       body.employee_code || null,
-      body.full_name,
+      fullName,
       body.gender === 'P' ? 'P' : 'L',
       body.specialization || null,
       body.phone || null,
@@ -209,7 +366,47 @@ masterRoutes.put('/teachers/:id', requirePermission('guru', 'edit'), async (c) =
       id
     )
     .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'UPDATE_TEACHER',
+    module: 'guru',
+    entityType: 'teacher',
+    entityId: id,
+    details: { full_name: fullName, status: body.status },
+    ipAddress: c.get('ipAddress'),
+  });
   return c.json({ ok: true });
+});
+
+masterRoutes.delete('/teachers/:id', requirePermission('guru', 'delete'), async (c) => {
+  const actor = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const existing = await db
+    .prepare('SELECT id, full_name FROM teachers WHERE id = ? AND deleted_at IS NULL')
+    .bind(id)
+    .first<{ id: string; full_name: string }>();
+  if (!existing) return c.json({ error: 'Data guru tidak ditemukan.' }, 404);
+
+  const now = new Date().toISOString();
+  await db
+    .prepare("UPDATE teachers SET deleted_at = ?, status = 'nonaktif', updated_at = ? WHERE id = ?")
+    .bind(now, now, id)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: actor.id,
+    username: actor.username,
+    action: 'DELETE_TEACHER',
+    module: 'guru',
+    entityType: 'teacher',
+    entityId: id,
+    details: { full_name: existing.full_name },
+    ipAddress: c.get('ipAddress'),
+  });
+  return c.json({ ok: true, message: `Data ${existing.full_name} berhasil dihapus.` });
 });
 
 // Academic Years & Semesters

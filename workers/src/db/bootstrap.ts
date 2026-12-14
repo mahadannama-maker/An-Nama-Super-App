@@ -258,7 +258,7 @@ export async function ensureSystemDefaults(db: D1LikeDatabase): Promise<void> {
         institutionName: "Ma'had An-Nama'",
         description: "Sistem Informasi Pendidikan & Manajemen Pesantren Terpadu Ma'had An-Nama'",
         footerText: "© 2026 Ma'had An-Nama' — Sistem Pendidikan Terpadu",
-        logoUrl: '/src/assets/images/annama_crest_logo_1797221512478.jpg',
+        logoUrl: '/assets/aistudio/Untitled_Design_2ce8126b.png',
       },
     },
     {
@@ -315,6 +315,28 @@ export async function ensureSystemDefaults(db: D1LikeDatabase): Promise<void> {
       )
       .bind(s.key, JSON.stringify(s.value), s.category, now)
       .run();
+  }
+
+  // Migrate legacy generated crest logo path to the official An-Nama' logo asset
+  const existingIdentity = await db
+    .prepare("SELECT value_json FROM app_settings WHERE key = 'identity'")
+    .first<{ value_json: string }>();
+  if (existingIdentity) {
+    try {
+      const parsedId = JSON.parse(existingIdentity.value_json) as Record<string, unknown>;
+      if (
+        !parsedId.logoUrl ||
+        parsedId.logoUrl === '/src/assets/images/annama_crest_logo_1797221512478.jpg'
+      ) {
+        parsedId.logoUrl = '/assets/aistudio/Untitled_Design_2ce8126b.png';
+        await db
+          .prepare("UPDATE app_settings SET value_json = ?, updated_at = ? WHERE key = 'identity'")
+          .bind(JSON.stringify(parsedId), now)
+          .run();
+      }
+    } catch {
+      // ignore malformed JSON
+    }
   }
 
   // Ensure default academic year and semester exist

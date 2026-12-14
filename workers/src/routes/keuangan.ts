@@ -286,6 +286,40 @@ keuanganRoutes.post('/savings/transactions/:id/reverse', requirePermission('keua
   }
 });
 
+// Safe metadata update for savings transaction (keeps ledger amount/type immutable; use Reversal for amount/balance changes)
+keuanganRoutes.put('/savings/transactions/:id', requirePermission('keuangan', 'edit'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<Record<string, any>>();
+  const txDate = String(body.transaction_date || '').trim();
+  const desc = String(body.description || '').trim();
+  if (!txDate || txDate.length < 8) {
+    return c.json({ error: 'Tanggal transaksi wajib diisi.' }, 400);
+  }
+
+  const existing = await db.prepare('SELECT id FROM savings_transactions WHERE id = ?').bind(id).first();
+  if (!existing) return c.json({ error: 'Transaksi tabungan tidak ditemukan.' }, 404);
+
+  await db
+    .prepare('UPDATE savings_transactions SET transaction_date = ?, description = ? WHERE id = ?')
+    .bind(txDate, desc || null, id)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'UPDATE_SAVINGS_TX_NOTE',
+    module: 'keuangan',
+    entityType: 'savings_transaction',
+    entityId: id,
+    details: { transaction_date: txDate, description: desc },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
 // 2. TAGIHAN & PEMBAYARAN SANTRI
 keuanganRoutes.get('/bills', async (c) => {
   const user = c.get('user');
@@ -356,6 +390,90 @@ keuanganRoutes.post('/bills', requirePermission('keuangan', 'create'), async (c)
     .run();
 
   return c.json({ ok: true, id, bill_code: billCode });
+});
+
+keuanganRoutes.put('/bills/:billId', requirePermission('keuangan', 'edit'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const billId = c.req.param('billId');
+  const body = await c.req.json<Record<string, any>>();
+  const amount = Number(body.amount);
+  const title = String(body.title || '').trim();
+  const category = String(body.category || '').trim();
+  const dueDate = String(body.due_date || '').trim();
+  if (!category || !title || !amount || amount <= 0 || !dueDate) {
+    return c.json({ error: 'Data tagihan tidak lengkap atau tidak valid.' }, 400);
+  }
+
+  const existing = await db
+    .prepare('SELECT id, paid_amount FROM bills WHERE id = ?')
+    .bind(billId)
+    .first<{ id: string; paid_amount: number }>();
+  if (!existing) return c.json({ error: 'Tagihan tidak ditemukan.' }, 404);
+  if (amount < existing.paid_amount) {
+    return c.json({ error: `Nominal tagihan tidak boleh lebih kecil dari jumlah yang sudah dibayar (${existing.paid_amount}).` }, 400);
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const newStatus =
+    existing.paid_amount >= amount
+      ? 'Lunas'
+      : existing.paid_amount > 0
+      ? 'Dibayar Sebagian'
+      : dueDate < today
+      ? 'Terlambat'
+      : 'Belum Dibayar';
+
+  await db
+    .prepare('UPDATE bills SET category = ?, title = ?, amount = ?, due_date = ?, status = ?, updated_at = ? WHERE id = ?')
+    .bind(category, title, amount, dueDate, newStatus, new Date().toISOString(), billId)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'UPDATE_BILL',
+    module: 'keuangan',
+    entityType: 'bill',
+    entityId: billId,
+    details: { title, amount, dueDate, newStatus },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true, status: newStatus });
+});
+
+keuanganRoutes.delete('/bills/:billId', requirePermission('keuangan', 'delete'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const billId = c.req.param('billId');
+  const existing = await db
+    .prepare('SELECT id, bill_code, paid_amount FROM bills WHERE id = ?')
+    .bind(billId)
+    .first<{ id: string; bill_code: string; paid_amount: number }>();
+  if (!existing) return c.json({ error: 'Tagihan tidak ditemukan.' }, 404);
+
+  const payCount = await db
+    .prepare('SELECT COUNT(*) as c FROM bill_payments WHERE bill_id = ?')
+    .bind(billId)
+    .first<{ c: number }>();
+  if (existing.paid_amount > 0 || (payCount?.c ?? 0) > 0) {
+    return c.json({ error: 'Tagihan yang sudah memiliki riwayat pembayaran tidak dapat dihapus. Hapus pembayaran terkait terlebih dahulu.' }, 400);
+  }
+
+  await db.prepare('DELETE FROM bills WHERE id = ?').bind(billId).run();
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'DELETE_BILL',
+    module: 'keuangan',
+    entityType: 'bill',
+    entityId: billId,
+    details: { bill_code: existing.bill_code },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
 });
 
 keuanganRoutes.get('/bills/payments', async (c) => {
@@ -458,6 +576,105 @@ keuanganRoutes.post('/bills/:billId/pay', requirePermission('keuangan', 'create'
     if (msg === 'EXCEEDS_REMAINING') {
       return c.json({ error: 'Nominal pembayaran melebihi sisa tagihan.' }, 400);
     }
+    throw err;
+  }
+});
+
+keuanganRoutes.put('/bills/payments/:paymentId', requirePermission('keuangan', 'edit'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const paymentId = c.req.param('paymentId');
+  const body = await c.req.json<Record<string, any>>();
+  const payMethod = String(body.payment_method || '').trim();
+  const payDate = String(body.payment_date || '').trim();
+  const notes = String(body.notes || '').trim();
+  if (!payMethod || !payDate) {
+    return c.json({ error: 'Metode dan tanggal pembayaran wajib diisi.' }, 400);
+  }
+
+  const existing = await db.prepare('SELECT id, payment_code FROM bill_payments WHERE id = ?').bind(paymentId).first<{ id: string; payment_code: string }>();
+  if (!existing) return c.json({ error: 'Data pembayaran tidak ditemukan.' }, 404);
+
+  await db
+    .prepare('UPDATE bill_payments SET payment_method = ?, payment_date = ?, notes = ? WHERE id = ?')
+    .bind(payMethod, payDate, notes || null, paymentId)
+    .run();
+
+  await writeAuditLog(db, {
+    userId: user.id,
+    username: user.username,
+    action: 'UPDATE_BILL_PAYMENT',
+    module: 'keuangan',
+    entityType: 'bill_payment',
+    entityId: paymentId,
+    details: { payMethod, payDate },
+    ipAddress: c.get('ipAddress'),
+  });
+
+  return c.json({ ok: true });
+});
+
+keuanganRoutes.delete('/bills/payments/:paymentId', requirePermission('keuangan', 'delete'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  const paymentId = c.req.param('paymentId');
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+
+  const runDeletePay = async () => {
+    const pay = await db
+      .prepare('SELECT id, payment_code, bill_id, amount FROM bill_payments WHERE id = ?')
+      .bind(paymentId)
+      .first<{ id: string; payment_code: string; bill_id: string; amount: number }>();
+    if (!pay) throw new Error('NOT_FOUND');
+
+    const bill = await db
+      .prepare('SELECT id, amount, paid_amount, due_date FROM bills WHERE id = ?')
+      .bind(pay.bill_id)
+      .first<{ id: string; amount: number; paid_amount: number; due_date: string }>();
+    if (!bill) throw new Error('BILL_NOT_FOUND');
+
+    await db.prepare('DELETE FROM bill_payments WHERE id = ?').bind(paymentId).run();
+
+    const sumRow = await db
+      .prepare('SELECT COALESCE(SUM(amount), 0) as total_paid FROM bill_payments WHERE bill_id = ?')
+      .bind(bill.id)
+      .first<{ total_paid: number }>();
+    const newPaid = Math.max(0, Number(sumRow?.total_paid ?? 0));
+    const newStatus =
+      newPaid >= bill.amount
+        ? 'Lunas'
+        : newPaid > 0
+        ? 'Dibayar Sebagian'
+        : bill.due_date < today
+        ? 'Terlambat'
+        : 'Belum Dibayar';
+
+    await db
+      .prepare('UPDATE bills SET paid_amount = ?, status = ?, updated_at = ? WHERE id = ?')
+      .bind(newPaid, newStatus, now, bill.id)
+      .run();
+
+    return { payment_code: pay.payment_code, bill_id: bill.id, newPaid, newStatus };
+  };
+
+  try {
+    const res = db.rawRunInTransaction ? await db.rawRunInTransaction(runDeletePay) : await runDeletePay();
+    await writeAuditLog(db, {
+      userId: user.id,
+      username: user.username,
+      action: 'DELETE_BILL_PAYMENT',
+      module: 'keuangan',
+      entityType: 'bill_payment',
+      entityId: paymentId,
+      details: res,
+      ipAddress: c.get('ipAddress'),
+    });
+    return c.json({ ok: true, ...res });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'NOT_FOUND') return c.json({ error: 'Data pembayaran tidak ditemukan.' }, 404);
+    if (msg === 'BILL_NOT_FOUND') return c.json({ error: 'Tagihan terkait tidak ditemukan.' }, 404);
     throw err;
   }
 });

@@ -9,13 +9,15 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Award, FileSpreadsheet, Plus, Save, Trash2, TrendingUp, Upload } from 'lucide-react';
+import { Award, FileSpreadsheet, Plus, Save, TrendingUp, Upload } from 'lucide-react';
 import { apiFetch } from '../../services/api.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../components/ui/ToastProvider.tsx';
 import { DataTable, type ColumnDef } from '../../components/ui/DataTable.tsx';
+import { Modal } from '../../components/ui/Modal.tsx';
 import { StudentAutocomplete } from '../../components/ui/StudentAutocomplete.tsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.tsx';
+import { ActionButtons } from '../../components/ui/ActionButtons.tsx';
 import { formatDateId } from '../../utils/format.ts';
 import { exportToExcel, parseExcelFile } from '../../utils/excel.ts';
 import type { StudentRecord } from '../../types/index.ts';
@@ -70,13 +72,228 @@ function useMasterFilters() {
   };
 }
 
+function SetoranDetailModal({ item, onClose }: { item: SetoranRow | null; onClose: () => void }) {
+  return (
+    <Modal open={Boolean(item)} onClose={onClose} title="Detail Setoran Tahfizh">
+      {item && (
+        <div className="space-y-4 text-sm">
+          <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+            <div className="font-semibold text-[#0A2647] dark:text-white">{item.nama_santri}</div>
+            <div className="text-xs text-slate-500 font-mono-num">
+              {item.id_santri} · Halaqah {item.halaqah_nama || '-'} {item.kelas_nama ? `· Kelas ${item.kelas_nama}` : ''}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div>
+              <div className="text-slate-500">Tanggal &amp; Waktu</div>
+              <div className="font-mono-num font-semibold text-sm">{formatDateId(item.setoran_date)} · {item.setoran_time}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Guru Pengoreksi</div>
+              <div className="font-medium text-sm">{item.teacher_name || '-'}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Hafalan</div>
+              <div className="font-semibold text-sm">Juz {item.juz} · {item.surah_name} (Ayat {item.ayat_start}–{item.ayat_end})</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Kelancaran</div>
+              <div className="font-medium text-sm">{item.fluency_level}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Nilai Kualitas</div>
+              <div className="font-mono-num font-bold text-base">{item.quality_score}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Poin Diperoleh</div>
+              <div className="font-mono-num font-bold text-base text-[#0D47A1] dark:text-[#F4C542]">+{item.points_earned}</div>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500">Catatan Pembimbing</div>
+            <div className="mt-1 rounded-lg border border-slate-200 p-2.5 text-xs dark:border-slate-700">
+              {item.notes || '-'}
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function SetoranEditModal({
+  item,
+  teachers,
+  onClose,
+}: {
+  item: SetoranRow | null;
+  teachers: { id: string; full_name: string }[];
+  onClose: () => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { data: settingsData } = useQuery({
+    queryKey: ['tahfizh-settings'],
+    queryFn: () => apiFetch<{ settings: TahfizhConfig }>('/tahfizh/settings'),
+  });
+
+  const fluencyLevels = Object.keys(settingsData?.settings?.fluency_points ?? {
+    'Mutqin (Sangat Lancar)': 25,
+    'Jayyid Jiddan (Lancar)': 20,
+    'Jayyid (Cukup Lancar)': 15,
+    'Maqbul (Kurang Lancar)': 10,
+    'Perlu Murojaah': 5,
+  });
+
+  const [form, setForm] = useState({
+    teacher_id: '',
+    setoran_date: '',
+    setoran_time: '08:00',
+    juz: 30,
+    surah_name: '',
+    ayat_start: 1,
+    ayat_end: 10,
+    quality_score: 90,
+    fluency_level: fluencyLevels[0],
+    notes: '',
+  });
+
+  React.useEffect(() => {
+    if (item) {
+      setForm({
+        teacher_id: item.teacher_id || teachers[0]?.id || '',
+        setoran_date: item.setoran_date,
+        setoran_time: item.setoran_time || '08:00',
+        juz: Number(item.juz),
+        surah_name: item.surah_name,
+        ayat_start: Number(item.ayat_start),
+        ayat_end: Number(item.ayat_end),
+        quality_score: Number(item.quality_score),
+        fluency_level: item.fluency_level,
+        notes: item.notes || '',
+      });
+    }
+  }, [item, teachers]);
+
+  const updateMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ ok: boolean; points_earned: number }>(`/tahfizh/setoran/${item!.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(form),
+      }),
+    onSuccess: (res) => {
+      toast(`Setoran diperbarui (+${res.points_earned} poin).`, 'success');
+      onClose();
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-setoran'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal memperbarui setoran', 'error'),
+  });
+
+  const allFluencyOptions = Array.from(new Set([...fluencyLevels, form.fluency_level].filter(Boolean)));
+
+  return (
+    <Modal open={Boolean(item)} onClose={onClose} title="Edit Setoran Tahfizh">
+      {item && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateMut.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/70">
+            <div className="font-semibold text-sm text-[#0A2647] dark:text-white">{item.nama_santri}</div>
+            <div className="text-slate-500 font-mono-num">{item.id_santri} · {item.halaqah_nama || '-'}</div>
+          </div>
+
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Tanggal</label>
+              <input type="date" required value={form.setoran_date} onChange={(e) => setForm((f) => ({ ...f, setoran_date: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Waktu</label>
+              <input type="time" required value={form.setoran_time} onChange={(e) => setForm((f) => ({ ...f, setoran_time: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Guru Pengoreksi</label>
+              <select required value={form.teacher_id} onChange={(e) => setForm((f) => ({ ...f, teacher_id: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.id}>{t.full_name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Juz</label>
+              <input type="number" min={1} max={30} required value={form.juz} onChange={(e) => setForm((f) => ({ ...f, juz: Number(e.target.value) }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-medium mb-1">Nama Surah</label>
+              <input required value={form.surah_name} onChange={(e) => setForm((f) => ({ ...f, surah_name: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Ayat Awal</label>
+              <input type="number" min={1} required value={form.ayat_start} onChange={(e) => setForm((f) => ({ ...f, ayat_start: Number(e.target.value) }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Ayat Akhir</label>
+              <input type="number" min={1} required value={form.ayat_end} onChange={(e) => setForm((f) => ({ ...f, ayat_end: Number(e.target.value) }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Nilai</label>
+              <input type="number" min={0} max={100} required value={form.quality_score} onChange={(e) => setForm((f) => ({ ...f, quality_score: Number(e.target.value) }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono-num dark:border-slate-700 dark:bg-slate-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Kelancaran</label>
+              <select value={form.fluency_level} onChange={(e) => setForm((f) => ({ ...f, fluency_level: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+                {allFluencyOptions.map((lvl) => (
+                  <option key={lvl} value={lvl}>{lvl}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1">Catatan Pembimbing</label>
+            <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs">Batal</button>
+            <button type="submit" disabled={updateMut.isPending} className="rounded-lg bg-[#0A2647] px-4 py-2 text-xs font-semibold text-white">
+              {updateMut.isPending ? 'Menyimpan...' : 'Simpan Perubahan'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
 // 1. DASHBOARD TAHFIZH
 export function TahfizhDashboardPage() {
-  const { activeStudentId } = useAuth();
+  const { activeStudentId, hasPermission } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { halaqahs, classes, teachers } = useMasterFilters();
   const [halaqahId, setHalaqahId] = useState('');
   const [kelasId, setKelasId] = useState('');
   const [teacherId, setTeacherId] = useState('');
+  const [viewTarget, setViewTarget] = useState<SetoranRow | null>(null);
+  const [editTarget, setEditTarget] = useState<SetoranRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SetoranRow | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['tahfizh-setoran', halaqahId, kelasId, teacherId, activeStudentId],
@@ -89,6 +306,21 @@ export function TahfizhDashboardPage() {
       return apiFetch<{ setoran: SetoranRow[] }>(`/tahfizh/setoran?${sp.toString()}`);
     },
   });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/tahfizh/setoran/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Catatan setoran dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-setoran'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-leaderboard'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus setoran', 'error'),
+  });
+
+  const canEdit = hasPermission('tahfizh', 'edit');
+  const canDelete = hasPermission('tahfizh', 'delete');
 
   const rows = data?.setoran ?? [];
   const today = new Date().toISOString().slice(0, 10);
@@ -212,7 +444,30 @@ export function TahfizhDashboardPage() {
           { key: 'surah', header: 'Hafalan', render: (r) => `Juz ${r.juz} · ${r.surah_name} (${r.ayat_start}-${r.ayat_end})` },
           { key: 'score', header: 'Nilai', align: 'right', render: (r) => r.quality_score },
           { key: 'points', header: 'Poin', align: 'right', render: (r) => <span className="font-semibold text-[#0D47A1] dark:text-[#F4C542]">+{r.points_earned}</span> },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => (
+              <ActionButtons
+                onView={() => setViewTarget(r)}
+                onEdit={canEdit ? () => setEditTarget(r) : undefined}
+                onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+              />
+            ),
+          },
         ]}
+      />
+
+      <SetoranDetailModal item={viewTarget} onClose={() => setViewTarget(null)} />
+      <SetoranEditModal item={editTarget} teachers={teachers} onClose={() => setEditTarget(null)} />
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Catatan Setoran"
+        description={`Yakin ingin menghapus setoran ${deleteTarget?.surah_name} milik ${deleteTarget?.nama_santri}?`}
       />
     </div>
   );
@@ -454,10 +709,16 @@ export function TahfizhInputPage() {
 
 // 3. PROGRESS SANTRI
 export function TahfizhProgressPage() {
-  const { user, activeStudentId } = useAuth();
+  const { user, activeStudentId, hasPermission } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { teachers } = useMasterFilters();
   const isRestricted = user?.roleCode === 'orang_tua' || user?.roleCode === 'santri';
   const [selectedSid, setSelectedSid] = useState<string>('');
   const effectiveSid = isRestricted ? activeStudentId || '' : selectedSid;
+  const [viewTarget, setViewTarget] = useState<SetoranRow | null>(null);
+  const [editTarget, setEditTarget] = useState<SetoranRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SetoranRow | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['tahfizh-progress', effectiveSid],
@@ -469,6 +730,29 @@ export function TahfizhProgressPage() {
         juzProgress: { juz: number; setoran_count: number; avg_score: number; points: number }[];
       }>(`/tahfizh/progress/${effectiveSid}`),
     enabled: Boolean(effectiveSid),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/tahfizh/setoran/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast('Catatan setoran dihapus.', 'success');
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-setoran'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-leaderboard'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus setoran', 'error'),
+  });
+
+  const canEdit = hasPermission('tahfizh', 'edit');
+  const canDelete = hasPermission('tahfizh', 'delete');
+
+  const enrichRow = (r: SetoranRow): SetoranRow => ({
+    ...r,
+    id_santri: r.id_santri || data?.student?.id_santri || '',
+    nama_santri: r.nama_santri || data?.student?.nama_santri || '',
+    kelas_nama: r.kelas_nama ?? data?.student?.kelas_nama ?? null,
+    halaqah_nama: r.halaqah_nama ?? data?.student?.halaqah_nama ?? null,
   });
 
   return (
@@ -557,10 +841,36 @@ export function TahfizhProgressPage() {
               { key: 'score', header: 'Nilai', align: 'right', render: (r) => r.quality_score },
               { key: 'points', header: 'Poin', align: 'right', render: (r) => `+${r.points_earned}` },
               { key: 'notes', header: 'Catatan', render: (r) => <span className="text-xs text-slate-500">{r.notes || '-'}</span> },
+              {
+                key: 'actions',
+                header: 'Aksi',
+                align: 'right',
+                render: (r) => {
+                  const row = enrichRow(r);
+                  return (
+                    <ActionButtons
+                      onView={() => setViewTarget(row)}
+                      onEdit={canEdit ? () => setEditTarget(row) : undefined}
+                      onDelete={canDelete ? () => setDeleteTarget(row) : undefined}
+                    />
+                  );
+                },
+              },
             ]}
           />
         </>
       ) : null}
+
+      <SetoranDetailModal item={viewTarget} onClose={() => setViewTarget(null)} />
+      <SetoranEditModal item={editTarget} teachers={teachers} onClose={() => setEditTarget(null)} />
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+        loading={deleteMut.isPending}
+        title="Hapus Catatan Setoran"
+        description={`Yakin ingin menghapus setoran ${deleteTarget?.surah_name} milik ${deleteTarget?.nama_santri}?`}
+      />
     </div>
   );
 }
@@ -680,8 +990,10 @@ export function TahfizhHistoryPage() {
   const { activeStudentId, hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { halaqahs } = useMasterFilters();
+  const { halaqahs, teachers } = useMasterFilters();
   const [halaqahId, setHalaqahId] = useState('');
+  const [viewTarget, setViewTarget] = useState<SetoranRow | null>(null);
+  const [editTarget, setEditTarget] = useState<SetoranRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SetoranRow | null>(null);
 
   const { data, isLoading } = useQuery({
@@ -700,12 +1012,15 @@ export function TahfizhHistoryPage() {
       toast('Riwayat setoran dihapus.', 'success');
       setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ['tahfizh-setoran'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['tahfizh-leaderboard'] });
     },
     onError: (err) => toast(err instanceof Error ? err.message : 'Gagal menghapus', 'error'),
   });
 
   const [importing, setImporting] = useState(false);
   const canCreate = hasPermission('tahfizh', 'create');
+  const canEdit = hasPermission('tahfizh', 'edit');
   const canDelete = hasPermission('tahfizh', 'delete');
 
   const handleImportSetoran = async (file: File) => {
@@ -751,25 +1066,19 @@ export function TahfizhHistoryPage() {
     { key: 'teacher', header: 'Pengoreksi', render: (r) => r.teacher_name || '-' },
     { key: 'score', header: 'Nilai', align: 'right', sortValue: (r) => r.quality_score, render: (r) => r.quality_score },
     { key: 'points', header: 'Poin', align: 'right', sortValue: (r) => r.points_earned, render: (r) => `+${r.points_earned}` },
-  ];
-
-  if (canDelete) {
-    cols.push({
+    {
       key: 'actions',
       header: 'Aksi',
       align: 'right',
       render: (r) => (
-        <button
-          type="button"
-          onClick={() => setDeleteTarget(r)}
-          className="rounded p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
-          aria-label="Hapus setoran"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <ActionButtons
+          onView={() => setViewTarget(r)}
+          onEdit={canEdit ? () => setEditTarget(r) : undefined}
+          onDelete={canDelete ? () => setDeleteTarget(r) : undefined}
+        />
       ),
-    });
-  }
+    },
+  ];
 
   return (
     <div className="space-y-5">
@@ -814,6 +1123,8 @@ export function TahfizhHistoryPage() {
         columns={cols}
       />
 
+      <SetoranDetailModal item={viewTarget} onClose={() => setViewTarget(null)} />
+      <SetoranEditModal item={editTarget} teachers={teachers} onClose={() => setEditTarget(null)} />
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
@@ -832,6 +1143,7 @@ export function TahfizhLeaderboardPage() {
   const [mode, setMode] = useState<'halaqah' | 'global' | 'kelas'>('halaqah');
   const [halaqahId, setHalaqahId] = useState('');
   const [kelasId, setKelasId] = useState('');
+  const [detailStudentId, setDetailStudentId] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['tahfizh-leaderboard', mode, halaqahId, kelasId],
@@ -853,6 +1165,18 @@ export function TahfizhLeaderboardPage() {
         }[];
       }>(`/tahfizh/leaderboard?${sp.toString()}`);
     },
+  });
+
+  const detailQ = useQuery({
+    queryKey: ['tahfizh-progress', detailStudentId],
+    queryFn: () =>
+      apiFetch<{
+        student: StudentRecord & { pembimbing_nama?: string };
+        summary: { total_setoran: number; total_points: number; avg_score: number; badge_name: string } | null;
+        history: SetoranRow[];
+        juzProgress: { juz: number; setoran_count: number; avg_score: number; points: number }[];
+      }>(`/tahfizh/progress/${detailStudentId}`),
+    enabled: Boolean(detailStudentId),
   });
 
   const rows = data?.leaderboard ?? [];
@@ -942,8 +1266,63 @@ export function TahfizhLeaderboardPage() {
           { key: 'avg', header: 'Rata-rata', align: 'right', render: (r) => r.avg_score },
           { key: 'badge', header: 'Badge', render: (r) => <span className="font-medium text-[#0D47A1] dark:text-[#F4C542]">{r.badge_name}</span> },
           { key: 'points', header: 'Total Poin', align: 'right', render: (r) => <span className="font-bold">{r.total_points}</span> },
+          {
+            key: 'actions',
+            header: 'Aksi',
+            align: 'right',
+            render: (r) => <ActionButtons onView={() => setDetailStudentId(r.student_id)} viewTitle="Lihat Progress Santri" />,
+          },
         ]}
       />
+
+      <Modal open={Boolean(detailStudentId)} onClose={() => setDetailStudentId(null)} title="Detail Capaian Tahfizh Santri">
+        {detailQ.isLoading ? (
+          <div className="h-32 rounded-lg bg-slate-100 animate-pulse dark:bg-slate-800" />
+        ) : detailQ.data?.student ? (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+              <div className="font-semibold text-[#0A2647] dark:text-white">{detailQ.data.student.nama_santri}</div>
+              <div className="text-xs text-slate-500 font-mono-num">
+                {detailQ.data.student.id_santri} · Halaqah {detailQ.data.student.halaqah_nama || '-'} · Kelas {detailQ.data.student.kelas_nama || '-'}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3 text-center text-xs">
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-slate-500">Total Setoran</div>
+                <div className="font-mono-num font-bold text-base">{detailQ.data.summary?.total_setoran ?? 0}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-slate-500">Total Poin</div>
+                <div className="font-mono-num font-bold text-base text-[#0D47A1] dark:text-[#F4C542]">{detailQ.data.summary?.total_points ?? 0}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                <div className="text-slate-500">Badge</div>
+                <div className="font-semibold text-sm text-[#C69214]">{detailQ.data.summary?.badge_name ?? 'Pemula'}</div>
+              </div>
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">Setoran Terbaru</div>
+              <div className="max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs border rounded-lg border-slate-200 dark:border-slate-700 px-3">
+                {detailQ.data.history.slice(0, 10).map((h) => (
+                  <div key={h.id} className="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium">Juz {h.juz} · {h.surah_name} ({h.ayat_start}–{h.ayat_end})</div>
+                      <div className="text-slate-500 font-mono-num">{formatDateId(h.setoran_date)} · Nilai {h.quality_score}</div>
+                    </div>
+                    <span className="font-mono-num font-semibold text-[#0D47A1] dark:text-[#F4C542]">+{h.points_earned}</span>
+                  </div>
+                ))}
+                {detailQ.data.history.length === 0 && (
+                  <div className="py-4 text-center text-slate-500">Belum ada setoran tercatat.</div>
+                )}
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setDetailStudentId(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs dark:border-slate-700">Tutup</button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

@@ -83,10 +83,10 @@ export function LoginPage() {
 
         <div className="relative z-10 flex items-center gap-3.5">
           <img
-            src={identity.logoUrl || '/src/assets/images/annama_crest_logo_1797221512478.jpg'}
+            src={identity.logoUrl || '/assets/aistudio/Untitled_Design_2ce8126b.png'}
             alt={identity.institutionName}
             referrerPolicy="no-referrer"
-            className="h-12 w-12 rounded-xl bg-white p-1 object-cover border border-[#C69214]/40"
+            className="h-12 w-12 rounded-xl bg-white p-1 object-contain border border-[#C69214]/40"
           />
           <div>
             <div className="text-lg font-bold tracking-tight">{identity.appName}</div>
@@ -110,10 +110,10 @@ export function LoginPage() {
         <div className="w-full max-w-sm">
           <div className="lg:hidden flex items-center gap-3 mb-8">
             <img
-              src={identity.logoUrl || '/src/assets/images/annama_crest_logo_1797221512478.jpg'}
+              src={identity.logoUrl || '/assets/aistudio/Untitled_Design_2ce8126b.png'}
               alt={identity.institutionName}
               referrerPolicy="no-referrer"
-              className="h-11 w-11 rounded-xl bg-white p-1 border border-slate-200 object-cover"
+              className="h-11 w-11 rounded-xl bg-white p-1 border border-slate-200 object-contain"
             />
             <div>
               <div className="text-base font-bold text-[#0A2647] dark:text-white">{identity.appName}</div>
