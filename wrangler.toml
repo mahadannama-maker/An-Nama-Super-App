@@ -1,0 +1,18 @@
+# Cloudflare Wrangler Configuration — AN-NAMA' SUPER APP
+name = "annama-super-app-api"
+main = "workers/src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_NAME = "AN-NAMA' SUPER APP"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "annama-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "database/migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "annama-files"

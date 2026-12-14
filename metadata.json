@@ -1,0 +1,6 @@
+{
+  "name": "AN-NAMA' SUPER APP",
+  "description": "Sistem Informasi Pendidikan dan Manajemen Pesantren Terpadu Ma'had An-Nama'",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
