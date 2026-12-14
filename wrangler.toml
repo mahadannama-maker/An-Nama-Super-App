@@ -19,6 +19,7 @@ database_name = "annama-db"
 database_id = "d289c122-3f34-4cce-92c9-f9bf17913ec5"
 migrations_dir = "database/migrations"
 
-[[r2_buckets]]
-binding = "BUCKET"
-bucket_name = "annama-files"
+# Optional R2 bucket (uncomment if R2 Object Storage is enabled on your Cloudflare account)
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "annama-files"

@@ -30,7 +30,7 @@ export interface StorageLikeBucket {
 
 export interface AppBindings {
   DB: D1LikeDatabase;
-  BUCKET: StorageLikeBucket;
+  BUCKET?: StorageLikeBucket;
   SESSION_SECRET?: string;
   APP_URL?: string;
   WHATSAPP_API_URL?: string;

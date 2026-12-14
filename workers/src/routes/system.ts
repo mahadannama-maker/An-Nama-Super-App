@@ -169,9 +169,27 @@ systemRoutes.post('/database/seed-sample', requirePermission('database', 'manage
   return c.json({ ok: true, summary });
 });
 
-// File upload to R2 / Local R2 Bucket
+// File upload to R2 / Local Bucket, with D1 fallback for free-tier Workers without R2
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_D1_FALLBACK_BYTES = 700 * 1024;
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
 
 systemRoutes.post('/files/upload', async (c) => {
   const user = c.get('user');
@@ -183,8 +201,17 @@ systemRoutes.post('/files/upload', async (c) => {
   if (!ALLOWED_MIME.has(file.type)) {
     return c.json({ error: 'Format file harus JPG, PNG, WebP, atau PDF.' }, 400);
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return c.json({ error: 'Ukuran file maksimal 5 MB.' }, 400);
+  const hasBucket = Boolean(c.env.BUCKET);
+  const limit = hasBucket ? MAX_UPLOAD_BYTES : MAX_D1_FALLBACK_BYTES;
+  if (file.size > limit) {
+    return c.json(
+      {
+        error: hasBucket
+          ? 'Ukuran file maksimal 5 MB.'
+          : 'Ukuran lampiran maksimal 700 KB pada mode penyimpanan D1 (tanpa R2).',
+      },
+      400
+    );
   }
 
   const fileId = generateId();
@@ -192,13 +219,24 @@ systemRoutes.post('/files/upload', async (c) => {
   const r2Key = `uploads/${new Date().toISOString().slice(0, 7)}/${fileId}_${safeName}`;
   const bytes = new Uint8Array(await file.arrayBuffer());
 
-  await c.env.BUCKET.put(r2Key, bytes, file.type);
   await c.env.DB
     .prepare(
       'INSERT INTO files (id, r2_key, original_name, mime_type, size_bytes, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(fileId, r2Key, safeName, file.type, file.size, user.id, new Date().toISOString())
     .run();
+
+  if (c.env.BUCKET) {
+    await c.env.BUCKET.put(r2Key, bytes, file.type);
+  } else {
+    await c.env.DB.exec(
+      'CREATE TABLE IF NOT EXISTS file_blobs (file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, content_base64 TEXT NOT NULL)'
+    );
+    await c.env.DB
+      .prepare('INSERT INTO file_blobs (file_id, content_base64) VALUES (?, ?)')
+      .bind(fileId, uint8ToBase64(bytes))
+      .run();
+  }
 
   return c.json({ ok: true, id: fileId, url: `/api/system/files/${fileId}`, name: safeName });
 });
@@ -211,12 +249,29 @@ systemRoutes.get('/files/:id', async (c) => {
     .first<{ r2_key: string; mime_type: string; original_name: string }>();
   if (!row) return c.json({ error: 'File tidak ditemukan.' }, 404);
 
-  const obj = await c.env.BUCKET.get(row.r2_key);
-  if (!obj) return c.json({ error: 'Objek file tidak tersedia di storage.' }, 404);
+  if (c.env.BUCKET) {
+    const obj = await c.env.BUCKET.get(row.r2_key);
+    if (obj) {
+      return new Response(obj.data as unknown as BodyInit, {
+        headers: {
+          'Content-Type': obj.contentType || row.mime_type,
+          'Content-Disposition': `inline; filename="${row.original_name}"`,
+        },
+      });
+    }
+  }
 
-  return new Response(obj.data as unknown as BodyInit, {
+  const blobRow = await c.env.DB
+    .prepare('SELECT content_base64 FROM file_blobs WHERE file_id = ?')
+    .bind(fileId)
+    .first<{ content_base64: string }>()
+    .catch(() => null);
+
+  if (!blobRow) return c.json({ error: 'Objek file tidak tersedia di storage.' }, 404);
+
+  return new Response(base64ToUint8(blobRow.content_base64) as unknown as BodyInit, {
     headers: {
-      'Content-Type': obj.contentType || row.mime_type,
+      'Content-Type': row.mime_type,
       'Content-Disposition': `inline; filename="${row.original_name}"`,
     },
   });

@@ -92,6 +92,11 @@ CREATE TABLE IF NOT EXISTS files (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS file_blobs (
+  file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  content_base64 TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS academic_years (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,

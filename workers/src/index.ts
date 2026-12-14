@@ -3,7 +3,7 @@ import type { D1LikeDatabase, StorageLikeBucket } from './db/types.ts';
 
 interface CloudflareWorkerEnv {
   DB: D1LikeDatabase;
-  BUCKET: {
+  BUCKET?: {
     put(key: string, value: ArrayBuffer | Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
     get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null>;
     delete(key: string): Promise<void>;
@@ -26,22 +26,24 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    const bucketAdapter: StorageLikeBucket = {
-      async put(key, data, contentType) {
-        await env.BUCKET.put(key, data, { httpMetadata: { contentType } });
-      },
-      async get(key) {
-        const obj = await env.BUCKET.get(key);
-        if (!obj) return null;
-        return {
-          data: new Uint8Array(await obj.arrayBuffer()),
-          contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
-        };
-      },
-      async delete(key) {
-        await env.BUCKET.delete(key);
-      },
-    };
+    const bucketAdapter: StorageLikeBucket | undefined = env.BUCKET
+      ? {
+          async put(key, data, contentType) {
+            await env.BUCKET!.put(key, data, { httpMetadata: { contentType } });
+          },
+          async get(key) {
+            const obj = await env.BUCKET!.get(key);
+            if (!obj) return null;
+            return {
+              data: new Uint8Array(await obj.arrayBuffer()),
+              contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
+            };
+          },
+          async delete(key) {
+            await env.BUCKET!.delete(key);
+          },
+        }
+      : undefined;
 
     return api.fetch(request, {
       DB: env.DB,
